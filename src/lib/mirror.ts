@@ -1,7 +1,118 @@
 import type { PaintMark } from './autoPainter'
 import { drawArtworkBackground, drawPaintSegment } from './autoPainter'
 
-export type MirrorMode = 'none' | 'vertical' | 'horizontal' | 'quad'
+export type MirrorMode =
+  | 'none'
+  | 'vertical'
+  | 'horizontal'
+  | 'quad'
+  | 'radial6'
+  | 'radial8'
+
+function withPass(
+  ctx: CanvasRenderingContext2D,
+  setup: (() => void) | null,
+  draw: () => void,
+) {
+  if (!setup) {
+    draw()
+    return
+  }
+
+  ctx.save()
+  setup()
+  draw()
+  ctx.restore()
+}
+
+function forEachMirrorPass(
+  ctx: CanvasRenderingContext2D,
+  width: number,
+  height: number,
+  mirror: MirrorMode,
+  draw: () => void,
+) {
+  switch (mirror) {
+    case 'vertical':
+      withPass(ctx, null, draw)
+      withPass(
+        ctx,
+        () => {
+          ctx.translate(width, 0)
+          ctx.scale(-1, 1)
+        },
+        draw,
+      )
+      break
+
+    case 'horizontal':
+      withPass(ctx, null, draw)
+      withPass(
+        ctx,
+        () => {
+          ctx.translate(0, height)
+          ctx.scale(1, -1)
+        },
+        draw,
+      )
+      break
+
+    case 'quad':
+      withPass(ctx, null, draw)
+      withPass(
+        ctx,
+        () => {
+          ctx.translate(width, 0)
+          ctx.scale(-1, 1)
+        },
+        draw,
+      )
+      withPass(
+        ctx,
+        () => {
+          ctx.translate(0, height)
+          ctx.scale(1, -1)
+        },
+        draw,
+      )
+      withPass(
+        ctx,
+        () => {
+          ctx.translate(width, height)
+          ctx.scale(-1, -1)
+        },
+        draw,
+      )
+      break
+
+    case 'radial6':
+    case 'radial8': {
+      const count = mirror === 'radial6' ? 6 : 8
+      const cx = width * 0.5
+      const cy = height * 0.5
+      const step = (Math.PI * 2) / count
+
+      for (let i = 0; i < count; i++) {
+        withPass(
+          ctx,
+          () => {
+            ctx.translate(cx, cy)
+            ctx.rotate(i * step)
+            if (i % 2 === 1) {
+              ctx.scale(-1, 1)
+            }
+            ctx.translate(-cx, -cy)
+          },
+          draw,
+        )
+      }
+      break
+    }
+
+    default:
+      draw()
+  }
+}
 
 export function drawMirroredSegment(
   ctx: CanvasRenderingContext2D,
@@ -11,34 +122,9 @@ export function drawMirroredSegment(
   height: number,
   mirror: MirrorMode,
 ) {
-  const draw = (translateX: number, translateY: number, scaleX: number, scaleY: number) => {
-    ctx.save()
-    ctx.translate(translateX, translateY)
-    ctx.scale(scaleX, scaleY)
+  forEachMirrorPass(ctx, width, height, mirror, () => {
     drawPaintSegment(ctx, mark, index, width, height)
-    ctx.restore()
-  }
-
-  switch (mirror) {
-    case 'vertical':
-      // Original on left; reflected on right.
-      draw(0, 0, 0.5, 1)
-      draw(width, 0, -0.5, 1)
-      break
-    case 'horizontal':
-      // Original on top; reflected below.
-      draw(0, 0, 1, 0.5)
-      draw(0, height, 1, -0.5)
-      break
-    case 'quad':
-      draw(0, 0, 0.5, 0.5)
-      draw(width, 0, -0.5, 0.5)
-      draw(0, height, 0.5, -0.5)
-      draw(width, height, -0.5, -0.5)
-      break
-    default:
-      drawPaintSegment(ctx, mark, index, width, height)
-  }
+  })
 }
 
 export function renderMirroredArtwork(
@@ -49,9 +135,12 @@ export function renderMirroredArtwork(
   mirror: MirrorMode,
 ) {
   drawArtworkBackground(ctx, width, height)
-  for (const mark of marks) {
-    for (let i = 1; i < mark.points.length; i++) {
-      drawMirroredSegment(ctx, mark, i, width, height, mirror)
+
+  forEachMirrorPass(ctx, width, height, mirror, () => {
+    for (const mark of marks) {
+      for (let i = 1; i < mark.points.length; i++) {
+        drawPaintSegment(ctx, mark, i, width, height)
+      }
     }
-  }
+  })
 }

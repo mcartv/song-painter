@@ -237,7 +237,7 @@ export default function App() {
                         marginBottom: 8,
                       }}
                     >
-                      Separating vocals automatically...
+                      Analyzing vocal pitch & dynamics...
                     </strong>
 
                     <progress
@@ -252,15 +252,15 @@ export default function App() {
                     <span>
                       {vocalAnalysis.progress}%
                       {' — '}
-                      Analyzing the complete song in 15-second chunks
+                      Fast browser DSP analysis (no server needed)
                     </span>
                   </>
                 )}
 
                 {vocalAnalysis.status === 'ready' && (
                   <span>
-                    Vocal analysis complete.
-                    Full-song analysis complete.
+                    Vocal analysis ready — press Play to paint in real time.
+
                   </span>
                 )}
 
