@@ -43,3 +43,10 @@ song-painter/
 ├── package.json
 ├── tsconfig.json
 └── vite.config.ts
+
+
+## Experimental real-time engine
+
+The experimental V2 branch starts painting during playback using local Web
+Audio analysis instead of waiting for full-track processing. See
+[Real-time V2: setup, architecture, testing and limitations](docs/realtime-v2.md).

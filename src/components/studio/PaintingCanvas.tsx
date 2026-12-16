@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import type { RefObject } from 'react'
 import { Download, RefreshCcw, Sparkles } from 'lucide-react'
 
-import type { VocalAnalysis } from '../../hooks/useVocalAnalysis'
+import { LiveMusicAnalyzer } from '../../lib/liveMusic'
 import type { AutoBrush } from '../../lib/autoPainter'
 import { advanceVocalPainter, createPaintDirector } from '../../lib/autoPainter'
 import { exportArtwork } from '../../lib/exportArtwork'
@@ -17,7 +17,8 @@ interface PaintingCanvasProps {
   onExportClick: () => void
   song: string | null
   playing: boolean
-  vocalAnalysis: VocalAnalysis | null
+  analyserRef: RefObject<AnalyserNode | null>
+  sourceFile: File | null
   palette: number
   intensity: number
 }
@@ -29,299 +30,146 @@ export default function PaintingCanvas({
   onExportClick,
   song,
   playing,
-  vocalAnalysis,
+  analyserRef,
+  sourceFile,
   palette,
   intensity,
 }: PaintingCanvasProps) {
   const [brush, setBrush] = useState<AutoBrush>('paint')
   const [mirror, setMirror] = useState<MirrorMode>('vertical')
-  const [sourceMode, setSourceMode] = useState<'vocal' | 'music'>('vocal')
+  const [sourceMode, setSourceMode] = useState<'vocal' | 'music' | 'ensemble'>('ensemble')
   const [sensitivity, setSensitivity] = useState(70)
   const [strokeCount, setStrokeCount] = useState(0)
   const [painting, setPainting] = useState(false)
 
-  const directorRef = useRef(createPaintDirector())
-  const layerRef = useRef<HTMLCanvasElement | null>(null)
-  const dirtyRef = useRef(true)
+  const seed = sourceFile ? Array.from(sourceFile.name + sourceFile.size).reduce(
+    (hash, ch) => Math.imul(hash ^ ch.charCodeAt(0), 16777619) >>> 0, 2166136261,
+  ) : 1
+  const directorRef = useRef(createPaintDirector(seed))
+  const contextRef = useRef<CanvasRenderingContext2D | null>(null)
+  const analysisRef = useRef<LiveMusicAnalyzer | null>(null)
   const lastAudioTimeRef = useRef<number | null>(null)
   const lastPaintingRef = useRef(false)
-
-  const sizeRef = useRef({
-    width: 0,
-    height: 0,
-    dpr: 1,
-  })
-
-  const configRef = useRef({
-    playing,
-    vocalAnalysis,
-    brush,
-    sensitivity,
-    palette,
-    intensity,
-    mirror,
-    sourceMode,
-  })
-
-  configRef.current = {
-    playing,
-    vocalAnalysis,
-    brush,
-    sensitivity,
-    palette,
-    intensity,
-    mirror,
-    sourceMode,
-  }
-
-  const blitToDisplay = useCallback(() => {
-    if (!dirtyRef.current) return
-
-    const canvas = canvasRef.current
-    const layer = layerRef.current
-    if (!canvas || !layer) return
-
-    const ctx = canvas.getContext('2d')
-    if (!ctx) return
-
-    const { width, height } = sizeRef.current
-    if (width <= 0 || height <= 0) return
-
-    ctx.clearRect(0, 0, width, height)
-    ctx.drawImage(layer, 0, 0, width, height)
-    dirtyRef.current = false
-  }, [canvasRef])
+  const sizeRef = useRef({ width: 0, height: 0, dpr: 1 })
+  const configRef = useRef({ brush, sensitivity, palette, intensity, mirror, sourceMode })
+  configRef.current = { brush, sensitivity, palette, intensity, mirror, sourceMode }
 
   const redrawLayer = useCallback(() => {
-    const layer = layerRef.current
-    if (!layer) return
-
-    const context = layer.getContext('2d')
-    if (!context) return
-
-    const { width, height, dpr } = sizeRef.current
-    if (width <= 0 || height <= 0) return
-
-    context.setTransform(dpr, 0, 0, dpr, 0, 0)
-
-    renderMirroredArtwork(
-      context,
-      width,
-      height,
-      directorRef.current.marks,
-      configRef.current.mirror,
-    )
-
-    dirtyRef.current = true
-    blitToDisplay()
-  }, [blitToDisplay])
+    const ctx = contextRef.current
+    const { width, height } = sizeRef.current
+    if (ctx && width > 0 && height > 0) {
+      renderMirroredArtwork(ctx, width, height, directorRef.current.marks, configRef.current.mirror)
+    }
+  }, [])
 
   const resetArtwork = useCallback(() => {
-    directorRef.current = createPaintDirector()
+    directorRef.current = createPaintDirector(seed)
+    analysisRef.current = null
     lastAudioTimeRef.current = null
     lastPaintingRef.current = false
     setStrokeCount(0)
     setPainting(false)
     redrawLayer()
-  }, [redrawLayer])
+  }, [seed, redrawLayer])
 
+  useEffect(() => { resetArtwork() }, [sourceFile, sourceMode, resetArtwork])
+  useEffect(() => { redrawLayer() }, [mirror, redrawLayer])
   useEffect(() => {
-    resetArtwork()
-  }, [song, sourceMode, resetArtwork])
+    const audio = audioRef.current
+    if (!audio) return
+    audio.addEventListener('seeking', resetArtwork)
+    return () => audio.removeEventListener('seeking', resetArtwork)
+  }, [audioRef, resetArtwork])
 
-  useEffect(() => {
-    redrawLayer()
-  }, [mirror, redrawLayer])
-
-  // Initialize offscreen layer and debounced ResizeObserver once per canvas.
+  // Render directly into the retained canvas; no full-size copy on every frame.
   useEffect(() => {
     const canvas = canvasRef.current
     if (!canvas) return
-
-    const ctx = canvas.getContext('2d')
+    const ctx = canvas.getContext('2d', { alpha: false })
     if (!ctx) return
-
-    const layer = document.createElement('canvas')
-    const layerCtx = layer.getContext('2d')
-    if (!layerCtx) return
-
-    layerRef.current = layer
-
+    contextRef.current = ctx
     const resize = () => {
-      const rect = canvas.getBoundingClientRect()
-      const width = rect.width
-      const height = rect.height
-
+      const { width, height } = canvas.getBoundingClientRect()
       if (width <= 0 || height <= 0) return
-
-      const dpr = Math.min(window.devicePixelRatio || 1, 2)
-      const previous = sizeRef.current
-
-      if (
-        previous.width === width &&
-        previous.height === height &&
-        previous.dpr === dpr
-      ) {
-        return
-      }
-
-      sizeRef.current = { width, height, dpr }
-
+      const dpr = Math.min(window.devicePixelRatio || 1, 1.5)
       canvas.width = Math.round(width * dpr)
       canvas.height = Math.round(height * dpr)
-
-      layer.width = canvas.width
-      layer.height = canvas.height
-
+      sizeRef.current = { width, height, dpr }
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
-      layerCtx.setTransform(dpr, 0, 0, dpr, 0, 0)
-
-      renderMirroredArtwork(
-        layerCtx,
-        width,
-        height,
-        directorRef.current.marks,
-        configRef.current.mirror,
-      )
-
-      dirtyRef.current = true
-      blitToDisplay()
+      redrawLayer()
     }
-
     resize()
-
-    let resizeTimer = 0
+    let timer = 0
     const observer = new ResizeObserver(() => {
-      window.clearTimeout(resizeTimer)
-      resizeTimer = window.setTimeout(resize, 120)
+      window.clearTimeout(timer)
+      timer = window.setTimeout(resize, 120)
     })
     observer.observe(canvas)
-
     return () => {
-      window.clearTimeout(resizeTimer)
+      window.clearTimeout(timer)
       observer.disconnect()
-      layerRef.current = null
+      contextRef.current = null
     }
-  }, [canvasRef, blitToDisplay])
+  }, [canvasRef, redrawLayer])
 
-  // Run animation loop only during active playback; blit only when dirty.
   useEffect(() => {
     if (!playing) {
-      if (lastPaintingRef.current) {
-        lastPaintingRef.current = false
-        setPainting(false)
-      }
-      blitToDisplay()
+      lastAudioTimeRef.current = null
+      lastPaintingRef.current = false
+      setPainting(false)
       return
     }
-
     let animation = 0
-
+    let lastUi = 0
     const render = () => {
       const audio = audioRef.current
-      const layer = layerRef.current
+      const analyser = analyserRef.current
+      const ctx = contextRef.current
       const config = configRef.current
       const { width, height } = sizeRef.current
-
-      if (
-        audio &&
-        layer &&
-        config.playing &&
-        config.vocalAnalysis &&
-        width > 0 &&
-        height > 0
-      ) {
-        const layerCtx = layer.getContext('2d')
-
-        if (layerCtx) {
-          const songTime = audio.currentTime
-          const frame = Math.floor(
-            songTime * config.vocalAnalysis.framesPerSecond,
-          )
-          const levels =
-            config.sourceMode === 'music'
-              ? (config.vocalAnalysis.musicLevels ??
-                config.vocalAnalysis.levels)
-              : config.vocalAnalysis.levels
-          const level =
-            frame >= 0 && frame < levels.length ? levels[frame] : 0
-
-          const pitches = config.vocalAnalysis.pitches
-          const pitch =
-            config.sourceMode === 'vocal' &&
-            pitches &&
-            frame >= 0 &&
-            frame < pitches.length
-              ? pitches[frame]
-              : 0
-
-          const elapsed =
-            lastAudioTimeRef.current === null
-              ? 16.667
-              : (songTime - lastAudioTimeRef.current) * 1000
-
-          if (elapsed < -100 || elapsed > 500) {
-            directorRef.current = createPaintDirector()
-            renderMirroredArtwork(layerCtx, width, height, [], config.mirror)
-            dirtyRef.current = true
-            setStrokeCount(0)
-            lastPaintingRef.current = false
+      if (audio && analyser && ctx && !audio.paused && !audio.seeking && width > 0 && height > 0) {
+        const t = audio.currentTime
+        const previous = lastAudioTimeRef.current
+        const delta = previous === null ? 0.034 : t - previous
+        // Sample at about 30 Hz, independently of display refresh rate.
+        if (delta >= 0.031 || delta < 0) {
+          if (delta > 0.25 || delta < 0) {
+            analysisRef.current = null
+            // Lift the pen after a dropped/background frame, don't invent missed music.
+            directorRef.current.active = null
+            directorRef.current.voiceTime = 0
+            directorRef.current.phraseDurationMs = 0
+            directorRef.current.notePitch = 0
           }
-
-          const dt =
-            elapsed < 0 || elapsed > 500
-              ? 16.667
-              : Math.max(0, Math.min(80, elapsed))
-
-          const update = advanceVocalPainter(
-            directorRef.current,
-            dt,
-            level,
-            config.brush,
-            palettes[config.palette].colors,
-            config.intensity,
-            config.sensitivity,
-            pitch,
-          )
-
-          if (update.segments.length > 0) {
-            for (const segment of update.segments) {
-              drawMirroredSegment(
-                layerCtx,
-                segment.mark,
-                segment.index,
-                width,
-                height,
-                config.mirror,
-              )
-            }
-            dirtyRef.current = true
+          const analysis = analysisRef.current ?? (analysisRef.current = new LiveMusicAnalyzer(analyser))
+          const features = analysis.read(t)
+          const level = config.sourceMode === 'music' ? features.music : features.vocal
+          const pitch = config.sourceMode === 'music' ? 0 : features.pitch
+          const event = config.sourceMode === 'vocal' ? { ...features, beat: false, drop: false } :
+            config.sourceMode === 'music' ? { ...features, syllable: features.beat } : features
+          const update = advanceVocalPainter(directorRef.current,
+            delta > 0.25 || delta < 0 ? 34 : delta * 1000, level, config.brush,
+            palettes[config.palette].colors, config.intensity, config.sensitivity, pitch, event)
+          for (const segment of update.segments) {
+            drawMirroredSegment(ctx, segment.mark, segment.index, width, height, config.mirror)
           }
-
-          if (update.started) {
-            setStrokeCount(directorRef.current.marks.length)
-          }
-
           const active = directorRef.current.active !== null
           if (active !== lastPaintingRef.current) {
             setPainting(active)
             lastPaintingRef.current = active
           }
-
-          lastAudioTimeRef.current = songTime
-          blitToDisplay()
+          if (update.started || update.segments.length > 1 || t - lastUi > 0.25) {
+            setStrokeCount(directorRef.current.marks.length)
+            lastUi = t
+          }
+          lastAudioTimeRef.current = t
         }
       }
-
       animation = requestAnimationFrame(render)
     }
-
     animation = requestAnimationFrame(render)
-
-    return () => {
-      cancelAnimationFrame(animation)
-    }
-  }, [playing, audioRef, blitToDisplay])
+    return () => cancelAnimationFrame(animation)
+  }, [playing, audioRef, analyserRef])
 
   exportRef.current = (width, height) => {
     exportArtwork(
@@ -354,10 +202,10 @@ export default function PaintingCanvas({
           {painting
             ? 'PAINTING THE VOICE'
             : playing
-              ? 'LISTENING FOR VOCALS'
-              : vocalAnalysis
+              ? 'LISTENING TO MUSIC'
+              : sourceFile
                 ? 'READY TO PAINT'
-                : 'AWAITING ANALYSIS'}
+                : 'AWAITING SONG'}
         </span>
       </div>
 
@@ -407,10 +255,11 @@ export default function PaintingCanvas({
             aria-label="Painting source"
             value={sourceMode}
             onChange={(event) =>
-              setSourceMode(event.target.value as 'vocal' | 'music')
+              setSourceMode(event.target.value as 'vocal' | 'music' | 'ensemble')
             }
             style={controlStyle}
           >
+            <option value="ensemble">Vocals + rhythm</option>
             <option value="vocal">Vocals</option>
             <option value="music">Music / accompaniment</option>
           </select>
@@ -502,14 +351,14 @@ export default function PaintingCanvas({
           style={{ pointerEvents: 'none' }}
         />
 
-        {!vocalAnalysis && (
+        {!sourceFile && (
           <div
             className="canvas-overlay"
             style={{ pointerEvents: 'none' }}
           >
             <span className="canvas-ornament">✦</span>
             <span>
-              {song ? 'ANALYZING YOUR SONG' : 'YOUR SONG BECOMES ART HERE'}
+              {'YOUR SONG BECOMES ART HERE'}
             </span>
           </div>
         )}
@@ -520,7 +369,7 @@ export default function PaintingCanvas({
           <Sparkles size={14} />
           {painting
             ? 'A vocal phrase is becoming a brush stroke.'
-            : vocalAnalysis
+            : sourceFile
               ? 'Press Play and let the voice paint.'
               : 'Upload one song to begin.'}
         </span>
@@ -529,3 +378,4 @@ export default function PaintingCanvas({
     </section>
   )
 }
+

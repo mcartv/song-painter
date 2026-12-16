@@ -13,7 +13,6 @@ import {
 } from 'lucide-react'
 
 import { useAudioPlayer } from './hooks/useAudioPlayer'
-import { useVocalAnalysis } from './hooks/useVocalAnalysis'
 import { palettes } from './lib/palettes'
 
 import Header from './components/layout/Header'
@@ -43,6 +42,7 @@ export default function App() {
 
   const {
     audioRef,
+    analyserRef,
     inputRef,
     song,
     sourceFile,
@@ -60,14 +60,7 @@ export default function App() {
     handleAudioError,
   } = useAudioPlayer()
 
-  const vocalAnalysis = useVocalAnalysis(sourceFile)
-
-  // SONG_PAINTER_FULL_SONG_V6: playable after the first analyzed chunk.
-  const ready = Boolean(song) && vocalAnalysis.data !== null
-
-  const analyzing =
-    vocalAnalysis.status === 'loading' ||
-    vocalAnalysis.status === 'processing'
+  const ready = Boolean(sourceFile)
 
   const openExportStudio = () => {
     if (ready) {
@@ -76,7 +69,6 @@ export default function App() {
   }
 
   const handleRemoveSong = () => {
-    vocalAnalysis.cancel()
     removeSong()
     setExportOpen(false)
   }
@@ -84,7 +76,6 @@ export default function App() {
   const handleUpload = (file?: File) => {
     if (!file) return
 
-    vocalAnalysis.cancel()
     loadFile(file)
     setExportOpen(false)
   }
@@ -129,7 +120,8 @@ export default function App() {
             onExportClick={openExportStudio}
             song={song}
             playing={playing}
-            vocalAnalysis={vocalAnalysis.data}
+            analyserRef={analyserRef}
+            sourceFile={sourceFile}
             palette={palette}
             intensity={intensity}
           />
@@ -217,82 +209,9 @@ export default function App() {
                   lineHeight: 1.6,
                 }}
               >
-                {vocalAnalysis.status === 'idle' && (
-                  <span>
-                    Vocal analysis is not running.
-                  </span>
-                )}
-
-                {vocalAnalysis.status === 'loading' && (
-                  <span>
-                    Preparing audio for vocal analysis...
-                  </span>
-                )}
-
-                {vocalAnalysis.status === 'processing' && (
-                  <>
-                    <strong
-                      style={{
-                        display: 'block',
-                        marginBottom: 8,
-                      }}
-                    >
-                      Analyzing vocal pitch & dynamics...
-                    </strong>
-
-                    <progress
-                      max={100}
-                      value={vocalAnalysis.progress}
-                      style={{
-                        display: 'block',
-                        width: '100%',
-                      }}
-                    />
-
-                    <span>
-                      {vocalAnalysis.progress}%
-                      {' — '}
-                      Fast browser DSP analysis (no server needed)
-                    </span>
-                  </>
-                )}
-
-                {vocalAnalysis.status === 'ready' && (
-                  <span>
-                    Vocal analysis ready — press Play to paint in real time.
-
-                  </span>
-                )}
-
-                {vocalAnalysis.status === 'error' && (
-                  <div
-                    role="alert"
-                    style={{ color: '#ffb5ba' }}
-                  >
-                    {vocalAnalysis.error ??
-                      'Vocal analysis failed.'}
-                  </div>
-                )}
-
-                {analyzing && (
-                  <button
-                    type="button"
-                    onClick={vocalAnalysis.cancel}
-                    style={{
-                      display: 'block',
-                      marginTop: 12,
-                      padding: '8px 12px',
-                      borderRadius: 8,
-                      border:
-                        '1px solid rgba(180,166,201,0.3)',
-                      background: '#30283b',
-                      color: '#f1e9fa',
-                      cursor: 'pointer',
-                    }}
-                  >
-                    Cancel analysis
-                  </button>
-                )}
+                {playing
+                  ? 'Listening live — vocals and rhythm are painting locally.'
+                  : 'Ready to paint — press Play. No full-song analysis required.'}
               </div>
             )}
 
@@ -448,3 +367,4 @@ export default function App() {
     </div>
   )
 }
+
