@@ -1,0 +1,37 @@
+# Song Painter V3
+
+Choose **Vocals + rhythm** and **Side by side**, play a local track, then switch
+Composition while paused to compare the same painting. Organic draws tapered
+ribbons, Geometric builds intersecting facets, and Expressive uses rough edges
+and pigment flecks. Changing composition or symmetry replays the recorded marks.
+Changing the source, seeking, or loading another file clears the canvas.
+
+![Organic, Geometric and Expressive, top to bottom](composition-v3.jpg)
+
+These examples use the same three-minute synthetic sequence of vocal and beat
+features and the Aurora palette. They were rendered with the project's canvas
+renderer. Recorded songs will produce different results.
+
+## How it works
+
+The live pen still follows sustained notes and changes direction on estimated
+syllables and pitch intervals. Phrase starts sample branches from a common
+center and prefer less occupied areas. Repeated pitch and energy combinations
+recall a branch. New forms are recorded on individual points so a resize or
+PNG export can replay them. Quieter beat accents are grouped, stronger ones
+remain independent, and the interval between large forms increases over time.
+
+The opening and ending use elapsed time and playback progress. Fast and slow
+energy averages and detected drops guide the intervening passages. These are
+artistic estimates. The engine cannot identify lyrics, isolate stems, or
+reliably label a verse or chorus. V2's live timing and long-track journal
+limitations still apply. Very dense tracks or radial modes can overlap heavily.
+All processing stays local. No new runtime dependency or API key is needed.
+
+## Checks
+
+Run `npm ci`, `npm test`, `npm run build` and `npm run dev`.
+Tests cover silence, density, repeatable geometry, grouped beats, drops, and
+the ending alongside the existing playback feature and brush tests. The browser
+smoke test used a generated WAV in headless Chromium. Audition your own tracks
+to judge musical accuracy and visual balance.

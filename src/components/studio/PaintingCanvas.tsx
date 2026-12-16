@@ -3,6 +3,7 @@ import type { RefObject } from 'react'
 import { Download, RefreshCcw, Sparkles } from 'lucide-react'
 
 import { LiveMusicAnalyzer } from '../../lib/liveMusic'
+import type { Composition } from '../../lib/composition'
 import type { AutoBrush } from '../../lib/autoPainter'
 import { advanceVocalPainter, createPaintDirector } from '../../lib/autoPainter'
 import { exportArtwork } from '../../lib/exportArtwork'
@@ -35,6 +36,7 @@ export default function PaintingCanvas({
   palette,
   intensity,
 }: PaintingCanvasProps) {
+  const [style, setStyle] = useState<Composition>('organic')
   const [brush, setBrush] = useState<AutoBrush>('paint')
   const [mirror, setMirror] = useState<MirrorMode>('vertical')
   const [sourceMode, setSourceMode] = useState<'vocal' | 'music' | 'ensemble'>('ensemble')
@@ -45,14 +47,14 @@ export default function PaintingCanvas({
   const seed = sourceFile ? Array.from(sourceFile.name + sourceFile.size).reduce(
     (hash, ch) => Math.imul(hash ^ ch.charCodeAt(0), 16777619) >>> 0, 2166136261,
   ) : 1
-  const directorRef = useRef(createPaintDirector(seed))
+  const directorRef = useRef(createPaintDirector(seed, style))
   const contextRef = useRef<CanvasRenderingContext2D | null>(null)
   const analysisRef = useRef<LiveMusicAnalyzer | null>(null)
   const lastAudioTimeRef = useRef<number | null>(null)
   const lastPaintingRef = useRef(false)
   const sizeRef = useRef({ width: 0, height: 0, dpr: 1 })
-  const configRef = useRef({ brush, sensitivity, palette, intensity, mirror, sourceMode })
-  configRef.current = { brush, sensitivity, palette, intensity, mirror, sourceMode }
+  const configRef = useRef({ brush, sensitivity, palette, intensity, mirror, sourceMode, style })
+  configRef.current = { brush, sensitivity, palette, intensity, mirror, sourceMode, style }
 
   const redrawLayer = useCallback(() => {
     const ctx = contextRef.current
@@ -63,7 +65,7 @@ export default function PaintingCanvas({
   }, [])
 
   const resetArtwork = useCallback(() => {
-    directorRef.current = createPaintDirector(seed)
+    directorRef.current = createPaintDirector(seed, configRef.current.style)
     analysisRef.current = null
     lastAudioTimeRef.current = null
     lastPaintingRef.current = false
@@ -73,7 +75,16 @@ export default function PaintingCanvas({
   }, [seed, redrawLayer])
 
   useEffect(() => { resetArtwork() }, [sourceFile, sourceMode, resetArtwork])
-  useEffect(() => { redrawLayer() }, [mirror, redrawLayer])
+  useEffect(() => {
+    const director = directorRef.current
+    director.plan.style = style
+    for (const mark of director.marks) {
+      for (const point of mark.points) {
+        if (point.form) point.form.style = style
+      }
+    }
+    redrawLayer()
+  }, [style, mirror, redrawLayer])
   useEffect(() => {
     const audio = audioRef.current
     if (!audio) return
@@ -149,7 +160,8 @@ export default function PaintingCanvas({
             config.sourceMode === 'music' ? { ...features, syllable: features.beat } : features
           const update = advanceVocalPainter(directorRef.current,
             delta > 0.25 || delta < 0 ? 34 : delta * 1000, level, config.brush,
-            palettes[config.palette].colors, config.intensity, config.sensitivity, pitch, event)
+            palettes[config.palette].colors, config.intensity, config.sensitivity, pitch, event,
+            Number.isFinite(audio.duration) && audio.duration > 0 ? t / audio.duration : 0)
           for (const segment of update.segments) {
             drawMirroredSegment(ctx, segment.mark, segment.index, width, height, config.mirror)
           }
@@ -200,7 +212,7 @@ export default function PaintingCanvas({
         <span className="canvas-state">
           <span className="state-circle" />
           {painting
-            ? 'PAINTING THE VOICE'
+            ? 'PAINTING LIVE'
             : playing
               ? 'LISTENING TO MUSIC'
               : sourceFile
@@ -219,6 +231,20 @@ export default function PaintingCanvas({
           borderBottom: '1px solid rgba(180,166,201,0.15)',
         }}
       >
+        <label style={{ display: 'inline-flex', alignItems: 'center', gap: 8, fontSize: 12 }}>
+          Composition
+          <select
+            aria-label="Composition"
+            title="Repaint the current canvas in another style"
+            value={style}
+            onChange={event => setStyle(event.target.value as Composition)}
+            style={controlStyle}
+          >
+            <option value="organic">Organic</option>
+            <option value="geometric">Geometric</option>
+            <option value="expressive">Expressive</option>
+          </select>
+        </label>
         <label
           style={{
             display: 'inline-flex',
@@ -367,11 +393,10 @@ export default function PaintingCanvas({
       <div className="canvas-footer">
         <span>
           <Sparkles size={14} />
-          {painting
-            ? 'A vocal phrase is becoming a brush stroke.'
-            : sourceFile
-              ? 'Press Play and let the voice paint.'
-              : 'Upload one song to begin.'}
+          {!sourceFile ? 'Upload one song to begin.'
+            : playing ? (painting ? 'Painting the current phrase.' : 'Listening for the next phrase.')
+            : strokeCount ? 'Switch composition to compare styles or press Play to continue.'
+            : 'Press Play and let the music paint.'}
         </span>
         <span>{strokeCount} STROKES</span>
       </div>
