@@ -131,6 +131,7 @@ export function drawMirroredSegment(
 export function drawMirroredGrowth(
   ctx: CanvasRenderingContext2D, growth: Growth, width: number, height: number, mirror: MirrorMode,
 ) {
+  if (growth.form.style === 'organic') return
   forEachMirrorPass(ctx, width, height, mirror, () => {
     drawFormPass(ctx, width, height, growth.form, growth.pass)
   })

@@ -54,7 +54,7 @@ describe('composition', () => {
 
 describe('progressive painting', () => {
   it('starts with a short stroke and keeps painting through a vocal gap', () => {
-    const d = createPaintDirector(42)
+    const d = createPaintDirector(42, 'expressive')
     const opening = advanceVocalPainter(d, 60, 0.8, 'paint', colors, 65, 70, 63, frame)
     const {form, pass} = opening.growth[0]
     expect(pass.from).toBe(0)
@@ -71,8 +71,8 @@ describe('progressive painting', () => {
     })
   })
 
-  it('lets a drop overlap a growing ribbon without completing either instantly', () => {
-    const d = createPaintDirector(42)
+  it('lets a drop overlap a growing facet without completing either instantly', () => {
+    const d = createPaintDirector(42, 'geometric')
     advanceVocalPainter(d, 60, 0.8, 'paint', colors, 65, 70, 63, frame)
     for (let i = 0; i < 9; i++) advanceVocalPainter(d, 100, 0, 'paint', colors, 65, 70)
     const update = advanceVocalPainter(d, 34, 0, 'paint', colors, 65, 70, 0, {...frame, drop:true})

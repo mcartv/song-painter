@@ -1,8 +1,8 @@
 # Song Painter V3
 
 Choose **Vocals + rhythm** and **Side by side**, play a local track, then switch
-Composition while paused to compare the same painting. Organic draws tapered
-ribbons, Geometric builds intersecting facets, and Expressive uses rough edges
+Composition while paused to compare the same painting. Organic follows the vocal brush with layered
+pigment, Geometric builds intersecting facets, and Expressive uses rough edges
 and pigment flecks. Changing composition or symmetry replays the recorded marks.
 Changing the source, seeking, or loading another file clears the canvas.
 
@@ -38,7 +38,17 @@ to judge musical accuracy and visual balance.
 
 ### Progressive strokes
 
-Large forms grow over playback time, with faster passes on drops. Their
+In Organic, every broad stroke starts at a point. The brush widens with vocal
+pressure and a brief beat boost. Each new sample connects to the previous one,
+so a sustained note extends a straight stroke until a turn or canvas boundary.
+The ribbon stops immediately in vocal gaps. Beat accents can still appear.
+Switching styles retains the pen widths and the other styles’ timed passes.
+
+This silent five-second demo uses simulated pitches and a final vocal gap.
+
+![Organic brush following four notes](organic-brush.gif)
+
+In Geometric and Expressive, large forms grow over playback time, with faster passes on drops. Their
 bristles and pigment layers start at slightly different times. A form can
 finish across a short vocal gap. Pausing freezes it, and changing style,
 resizing or exporting replays only the portions already painted. A song

@@ -128,6 +128,8 @@ export class CompositionPlan {
 export function drawFormPass(
   ctx: CanvasRenderingContext2D, w: number, h: number, form: Form, pass: BrushPass,
 ) {
+  // Organic pigment is deposited directly by drawPaintSegment.
+  if (form.style === 'organic') return
   const {from, to} = pass
   if (to <= from) return
   const {style, seed, color, edge, opacity} = form

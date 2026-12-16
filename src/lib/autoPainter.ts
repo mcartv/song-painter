@@ -1,3 +1,5 @@
+import { drawOrganicStrip, nextNib } from './organicStroke'
+import type { Nib } from './organicStroke'
 import { CompositionPlan, drawFormPass } from './composition'
 import type { BrushPass, Composition, Form } from './composition'
 import type { MusicFrame } from './liveMusic'
@@ -19,10 +21,13 @@ export interface PaintPoint {
   pitchNorm?: number
   order?: number
   form?: Form
+  nib?: Nib
 }
 
 export interface PaintMark {
   id: number
+  style?: Composition
+  pigment?: string
   brush: StrokeBrush
   points: PaintPoint[]
   size: number
@@ -210,7 +215,9 @@ export function advanceVocalPainter(
       Object.assign(d, d.plan.anchor(d.smoothedPitch, d.phraseCount, d.occupancy))
       const id = d.nextId++, seed = d.seed + id * 17.37
       const color = lerpPaletteColor(colors, d.smoothedPitch)
-      d.active = { id, brush: pickBrush(brush, seed), points: [{x:d.x,y:d.y,pressure:0.24,color}],
+      const pigment = colors[Math.floor(seeded(seed + 41) * colors.length)]
+      d.active = { id, style: d.plan.style, pigment, brush: pickBrush(brush, seed),
+        points: [{ x:d.x, y:d.y, pressure:0.24, color, nib: { angle: d.heading, radius: 0 } }],
         size: (0.002 + (clamp(intensity, 0, 100) / 100) ** 1.3 * 0.016) *
           (0.22 + seeded(seed + 2) ** 2 * 0.92),
         color, opacity: (0.31 + seeded(seed) * 0.28) / Math.sqrt(1 + d.phraseCount / 40), seed }
@@ -243,7 +250,9 @@ export function advanceVocalPainter(
       const last = mark.points[mark.points.length - 1]
       const pressure = last.pressure + (0.15 + strength * 0.8 - last.pressure) * Math.min(1, dt / 85)
       const tint = clamp(0.6 * d.smoothedPitch + 0.4 * seeded(mark.seed + 11), 0, 1)
-      const p = { x:d.x, y:d.y, pressure, color:lerpPaletteColor(colors,tint), pitchNorm:d.smoothedPitch, order:++d.sequence }
+      const width = (0.014 + 0.066 * intensity / 100) * (0.65 + seeded(mark.seed + 3))
+      const nib = nextNib(last.nib, d.heading, pressure, dt, d.phraseDurationMs, width, !!features?.beat)
+      const p = { x:d.x, y:d.y, pressure, nib, color:lerpPaletteColor(colors,tint), pitchNorm:d.smoothedPitch, order:++d.sequence }
       if (Math.hypot(p.x-last.x,p.y-last.y)>0.0003) {
         mark.points.push(p); occupy(d,p.x,p.y)
         result.segments.push({mark,index:mark.points.length-1})
@@ -267,8 +276,8 @@ export function advanceVocalPainter(
     }
   }
   d.inkCount += result.segments.length
-  // Time comes from the audio element. Keep painting after the pen lifts,
-  // including instrumental gaps. Pause and seek are handled by the player.
+  // Keep the other two styles replayable when switching mid-song.
+  // Organic uses only pen samples and never paints these timed forms.
   for (let i = d.growing.length - 1; i >= 0; i--) {
     const form = d.growing[i]
     const from = form.passes.at(-1)?.to ?? 0
@@ -319,6 +328,8 @@ export function drawPaintSegment(
 
   const from = mark.points[index - 1]
   const to = mark.points[index]
+
+  if (mark.style === 'organic') drawOrganicStrip(ctx, mark, from, to, width, height)
 
   const fx = from.x * width
   const fy = from.y * height

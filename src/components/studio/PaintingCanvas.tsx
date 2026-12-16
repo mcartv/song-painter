@@ -79,6 +79,7 @@ export default function PaintingCanvas({
     const director = directorRef.current
     director.plan.style = style
     for (const mark of director.marks) {
+      if (mark.pigment) mark.style = style
       for (const point of mark.points) {
         if (point.form) point.form.style = style
       }
@@ -168,7 +169,8 @@ export default function PaintingCanvas({
           for (const growth of update.growth) {
             drawMirroredGrowth(ctx, growth, width, height, config.mirror)
           }
-          const active = directorRef.current.active !== null || update.growth.length > 0
+          const active = directorRef.current.active !== null ||
+            (config.style !== 'organic' && update.growth.length > 0)
           if (active !== lastPaintingRef.current) {
             setPainting(active)
             lastPaintingRef.current = active
