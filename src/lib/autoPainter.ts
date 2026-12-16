@@ -1,3 +1,7 @@
+import { drawOrganicStrip, nextNib } from './organicStroke'
+import type { Nib } from './organicStroke'
+import { CompositionPlan, drawFormPass } from './composition'
+import type { BrushPass, Composition, Form } from './composition'
 import type { MusicFrame } from './liveMusic'
 
 export type AutoBrush =
@@ -16,10 +20,14 @@ export interface PaintPoint {
   color?: string
   pitchNorm?: number
   order?: number
+  form?: Form
+  nib?: Nib
 }
 
 export interface PaintMark {
   id: number
+  style?: Composition
+  pigment?: string
   brush: StrokeBrush
   points: PaintPoint[]
   size: number
@@ -29,8 +37,9 @@ export interface PaintMark {
 }
 
 export interface PaintDirector {
-  lastPitch?: number
-  pitchTurn?: number
+  growing: Form[]
+  plan: CompositionPlan
+  beats: number
   phraseDurationMs: number
   smoothedPitch: number
   marks: PaintMark[]
@@ -42,6 +51,7 @@ export interface PaintDirector {
   y: number
   heading: number
   nextId: number
+  inkCount: number
   sequence: number
   seed: number
   occupancy: Uint16Array
@@ -51,7 +61,13 @@ export interface PaintDirector {
   phraseCount: number
 }
 
+export interface Growth {
+  form: Form
+  pass: BrushPass
+}
+
 export interface StrokeUpdate {
+  growth: Growth[]
   segments: Array<{ mark: PaintMark; index: number }>
   started: boolean
   finished: boolean
@@ -114,11 +130,12 @@ export function lerpPaletteColor(colors: string[], t: number): string {
   return `rgb(${r}, ${g}, ${b})`
 }
 
-export function createPaintDirector(seed = 1): PaintDirector {
+export function createPaintDirector(seed = 1, style: Composition = 'organic'): PaintDirector {
   return {
+    growing: [], plan: new CompositionPlan(seed, style), beats: 0,
     marks: [], active: null, elapsed: 0, voiceTime: 0, quietTime: 0,
     phraseDurationMs: 0, smoothedPitch: 0.5, x: 0.5, y: 0.5,
-    heading: 0, nextId: 1, sequence: 0, seed, occupancy: new Uint16Array(144),
+    heading: 0, nextId: 1, inkCount: 0, sequence: 0, seed, occupancy: new Uint16Array(144),
     notePitch: 0, lastTurn: -Infinity, lastAccent: -Infinity, phraseCount: 0,
   }
 }
@@ -141,43 +158,22 @@ function occupy(d: PaintDirector, x: number, y: number) {
   }
 }
 
-function chooseAnchor(d: PaintDirector) {
-  // Pitch sets the preferred height; occupancy and seeded candidates prevent
-  // repeated central starts. Keep a margin for export and brush widths.
-  let best = Infinity, bx = 0.5, by = 0.5
-  const targetY = 0.82 - d.smoothedPitch * 0.64
-  for (let i = 0; i < 20; i++) {
-    const k = d.seed + d.phraseCount * 109 + i * 17
-    const x = 0.12 + seeded(k) * 0.76
-    const y = clamp(targetY + (seeded(k + 9) - 0.5) * 0.55, 0.12, 0.88)
-    const score = Math.log1p(d.occupancy[cell(x, y)]) * 0.7 +
-      Math.abs(y - targetY) * 2 + seeded(k + 5) * 0.13
-    if (score < best) { best = score; bx = x; by = y }
-  }
-  d.x = bx; d.y = by
-  const direction = seeded(d.seed + d.phraseCount * 11) * Math.PI * 2
-  // Near the border, start inward rather than clamp a stroke to the edge.
-  const inward = Math.atan2(0.5 - by, 0.5 - bx)
-  d.heading = Math.hypot(bx - 0.5, by - 0.5) > 0.27
-    ? inward + (seeded(d.seed + d.phraseCount * 21) - 0.5) * 1.4
-    : direction
-}
-
 function addAccent(d: PaintDirector, f: MusicFrame, colors: string[], intensity: number, result: StrokeUpdate) {
   const id = d.nextId++
   const seed = d.seed + id * 17.37
-  const angle = d.heading + Math.PI / 2
-  const cx = d.active ? d.x : 0.18 + seeded(seed) * 0.64
-  const cy = d.active ? d.y : 0.18 + seeded(seed + 2) * 0.64
-  const radius = (f.drop ? 0.14 : 0.035 + f.bass * 0.045) * (0.6 + intensity / 220)
+  const angle = d.heading + (f.drop ? 0.7 : Math.PI / 2)
+  const anchor = d.plan.anchor(d.smoothedPitch, d.beats, d.occupancy)
+  const cx = d.active ? d.x : anchor.x
+  const cy = d.active ? d.y : anchor.y
+  const radius = (f.drop ? 0.065 : 0.005 + f.bass * 0.013) * (0.6 + intensity / 220)
   const count = f.drop ? 3 : 1
   for (let i = 0; i < count; i++) {
     const a = angle + (i - (count - 1) / 2) * 0.48
     const dx = Math.cos(a) * radius, dy = Math.sin(a) * radius
     const color = lerpPaletteColor(colors, f.brightness > 0.2 ? 0.9 : 0.16 + f.bass * 0.35)
     const mark: PaintMark = {
-      id: i === 0 ? id : d.nextId++, brush: f.drop ? 'block' : 'hair',
-      size: f.drop ? 0.013 : 0.005, opacity: f.drop ? 0.55 : 0.48, color, seed: seed + i,
+      id: i === 0 ? id : d.nextId++, brush: f.drop ? 'block' : 'paint',
+      size: f.drop ? 0.023 : 0.007, opacity: f.drop ? 0.56 : 0.32, color, seed: seed + i,
       points: [
         { x: clamp(cx - dx, 0.06, 0.94), y: clamp(cy - dy, 0.06, 0.94), pressure: 0.25 },
         { x: clamp(cx + dx * 0.35, 0.06, 0.94), y: clamp(cy + dy * 0.35, 0.06, 0.94), pressure: 0.9, order: ++d.sequence },
@@ -193,13 +189,14 @@ function addAccent(d: PaintDirector, f: MusicFrame, colors: string[], intensity:
 export function advanceVocalPainter(
   director: PaintDirector, dtMs: number, vocalLevel: number, brush: AutoBrush,
   colors: string[], intensity: number, sensitivity: number, pitchMidi = 0,
-  features?: MusicFrame,
+  features?: MusicFrame, progress = 0,
 ): StrokeUpdate {
   const d = director
-  const result: StrokeUpdate = { segments: [], started: false, finished: false }
+  const result: StrokeUpdate = { growth: [], segments: [], started: false, finished: false }
   if (!colors.length || !Number.isFinite(dtMs) || dtMs <= 0) return result
   const dt = clamp(dtMs, 0, 100)
   d.elapsed += dt
+  d.plan.listen(dt, d.elapsed, features?.music ?? vocalLevel, progress, !!features?.drop)
   if (pitchMidi > 0 && Number.isFinite(pitchMidi)) {
     const norm = clamp((pitchMidi - 45) / 36, 0, 1)
     d.smoothedPitch += (norm - d.smoothedPitch) * (1 - Math.exp(-dt / 65))
@@ -208,19 +205,22 @@ export function advanceVocalPainter(
   const activeVoice = Number.isFinite(vocalLevel) && vocalLevel >= threshold * (d.active ? 0.65 : 1)
   if (!activeVoice) {
     d.voiceTime = 0; d.quietTime += dt
-    if (d.active && d.quietTime >= 100) {
+    if (d.active && d.quietTime >= 155) {
       d.active = null; d.phraseDurationMs = 0; d.notePitch = 0; result.finished = true
     }
   } else {
     d.voiceTime += dt; d.quietTime = 0
     if (!d.active && d.voiceTime >= 55) {
       d.phraseCount++
-      chooseAnchor(d)
+      Object.assign(d, d.plan.anchor(d.smoothedPitch, d.phraseCount, d.occupancy))
       const id = d.nextId++, seed = d.seed + id * 17.37
       const color = lerpPaletteColor(colors, d.smoothedPitch)
-      d.active = { id, brush: pickBrush(brush, seed), points: [{x:d.x,y:d.y,pressure:0.24,color}],
-        size: 0.003 + (clamp(intensity, 0, 100) / 100) ** 1.3 * 0.025,
-        color, opacity: 0.7 + seeded(seed) * 0.2, seed }
+      const pigment = colors[Math.floor(seeded(seed + 41) * colors.length)]
+      d.active = { id, style: d.plan.style, pigment, brush: pickBrush(brush, seed),
+        points: [{ x:d.x, y:d.y, pressure:0.24, color, nib: { angle: d.heading, radius: 0 } }],
+        size: (0.002 + (clamp(intensity, 0, 100) / 100) ** 1.3 * 0.016) *
+          (0.22 + seeded(seed + 2) ** 2 * 0.92),
+        color, opacity: (0.31 + seeded(seed) * 0.28) / Math.sqrt(1 + d.phraseCount / 40), seed }
       d.marks.push(d.active)
       d.phraseDurationMs = 0; d.notePitch = pitchMidi; d.lastTurn = d.elapsed
       result.started = true
@@ -233,13 +233,13 @@ export function advanceVocalPainter(
       if (d.elapsed - d.lastTurn > 95 && (features?.syllable || Math.abs(interval) > 1.8)) {
         const direction = interval !== 0 && Math.abs(interval) > 0.8
           ? (interval > 0 ? -1 : 1) * (Math.cos(d.heading) >= 0 ? 1 : -1)
-          : (seeded(mark.seed + d.sequence) > 0.5 ? 1 : -1)
+          : (seeded(mark.seed + d.inkCount) > 0.5 ? 1 : -1)
         d.heading += direction * clamp(0.45 + Math.abs(interval) * 0.12, 0.45, 1.45)
         if (pitchMidi > 0) d.notePitch = pitchMidi
         d.lastTurn = d.elapsed
       } else if (!d.notePitch && pitchMidi > 0) d.notePitch = pitchMidi
       const strength = clamp(vocalLevel, 0, 1)
-      const distance = (0.075 + strength * 0.095) * dt / 1000
+      const distance = (0.048 + strength * 0.074) * dt / 1000
       let nx = d.x + Math.cos(d.heading) * distance
       let ny = d.y + Math.sin(d.heading) * distance
       // A long sustain is straight until it hits the safe canvas boundary;
@@ -249,16 +249,44 @@ export function advanceVocalPainter(
       d.x = clamp(nx, 0.06, 0.94); d.y = clamp(ny, 0.06, 0.94)
       const last = mark.points[mark.points.length - 1]
       const pressure = last.pressure + (0.15 + strength * 0.8 - last.pressure) * Math.min(1, dt / 85)
-      const p = { x:d.x, y:d.y, pressure, color:lerpPaletteColor(colors,d.smoothedPitch), pitchNorm:d.smoothedPitch, order:++d.sequence }
+      const tint = clamp(0.6 * d.smoothedPitch + 0.4 * seeded(mark.seed + 11), 0, 1)
+      const width = (0.014 + 0.066 * intensity / 100) * (0.65 + seeded(mark.seed + 3))
+      const nib = nextNib(last.nib, d.heading, pressure, dt, d.phraseDurationMs, width, !!features?.beat)
+      const p = { x:d.x, y:d.y, pressure, nib, color:lerpPaletteColor(colors,tint), pitchNorm:d.smoothedPitch, order:++d.sequence }
       if (Math.hypot(p.x-last.x,p.y-last.y)>0.0003) {
         mark.points.push(p); occupy(d,p.x,p.y)
         result.segments.push({mark,index:mark.points.length-1})
       }
     }
   }
-  if (features?.beat && d.elapsed - d.lastAccent > 150) {
+  if (features?.beat) d.beats++
+  // Small pulses are grouped. Strong downbeats have their own space.
+  if (features?.beat && (features.drop || d.beats % 3 === 1 || features.bass > 0.7) &&
+      d.elapsed - d.lastAccent > (features.drop ? 150 : 420)) {
     addAccent(d, features, colors, intensity, result)
     d.lastAccent = d.elapsed
+  }
+  const first = result.segments[0]
+  if (features && first && (result.started || features.syllable || features.drop ||
+      features.beat || d.elapsed - d.plan.lastForm > 6000)) {
+    const form = d.plan.form(d.elapsed, d.smoothedPitch, features, colors, intensity)
+    if (form) {
+      first.mark.points[first.index].form = form
+      d.growing.push(form)
+    }
+  }
+  d.inkCount += result.segments.length
+  // Keep the other two styles replayable when switching mid-song.
+  // Organic uses only pen samples and never paints these timed forms.
+  for (let i = d.growing.length - 1; i >= 0; i--) {
+    const form = d.growing[i]
+    const from = form.passes.at(-1)?.to ?? 0
+    const speed = 0.82 + 0.36 * clamp(features?.music ?? vocalLevel, 0, 1)
+    const to = Math.min(1, from + dt * speed / form.duration)
+    const pass = {from, to, order: ++d.sequence}
+    form.passes.push(pass)
+    result.growth.push({ form, pass })
+    if (to === 1) d.growing.splice(i, 1)
   }
   return result
 }
@@ -271,17 +299,17 @@ export function drawArtworkBackground(
   ctx.save()
 
   const gradient = ctx.createRadialGradient(
-    width * 0.45,
-    height * 0.42,
+    width * 0.5,
+    height * 0.5,
     0,
     width * 0.5,
     height * 0.5,
     Math.max(width, height) * 0.8,
   )
 
-  gradient.addColorStop(0, '#24202c')
-  gradient.addColorStop(0.55, '#17141e')
-  gradient.addColorStop(1, '#0e0c13')
+  gradient.addColorStop(0, '#30263d')
+  gradient.addColorStop(0.55, '#121423')
+  gradient.addColorStop(1, '#070910')
 
   ctx.fillStyle = gradient
   ctx.fillRect(0, 0, width, height)
@@ -300,6 +328,8 @@ export function drawPaintSegment(
 
   const from = mark.points[index - 1]
   const to = mark.points[index]
+
+  if (mark.style === 'organic') drawOrganicStrip(ctx, mark, from, to, width, height)
 
   const fx = from.x * width
   const fy = from.y * height
@@ -431,18 +461,27 @@ export function drawPaintSegment(
   ctx.restore()
 }
 
-export function renderAutoArtwork(
-  ctx: CanvasRenderingContext2D,
-  width: number,
-  height: number,
-  marks: PaintMark[],
-) {
-  drawArtworkBackground(ctx, width, height)
-
+// Reconstruct exactly the interleaving of ink, beats and partial ribbons.
+export function paintJournal(marks: PaintMark[]) {
+  const journal: Array<({mark: PaintMark, index: number} | Growth) & {order: number}> = []
   for (const mark of marks) {
-    for (let i = 1; i < mark.points.length; i++) {
-      drawPaintSegment(ctx, mark, i, width, height)
+    for (let index = 1; index < mark.points.length; index++) {
+      const point = mark.points[index]
+      journal.push({ mark, index, order: point.order ?? 0 })
+      if (point.form) {
+        for (const pass of point.form.passes) journal.push({form: point.form, pass, order: pass.order})
+      }
     }
   }
+  return journal.sort((a, b) => a.order - b.order)
 }
 
+export function renderAutoArtwork(
+  ctx: CanvasRenderingContext2D, width: number, height: number, marks: PaintMark[],
+) {
+  drawArtworkBackground(ctx, width, height)
+  for (const item of paintJournal(marks)) {
+    if ('form' in item) drawFormPass(ctx, width, height, item.form, item.pass)
+    else drawPaintSegment(ctx, item.mark, item.index, width, height)
+  }
+}

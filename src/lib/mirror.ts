@@ -1,5 +1,6 @@
-import type { PaintMark } from './autoPainter'
-import { drawArtworkBackground, drawPaintSegment } from './autoPainter'
+import type { Growth, PaintMark } from './autoPainter'
+import { drawFormPass } from './composition'
+import { drawArtworkBackground, drawPaintSegment, paintJournal } from './autoPainter'
 
 export type MirrorMode =
   | 'none'
@@ -127,6 +128,15 @@ export function drawMirroredSegment(
   })
 }
 
+export function drawMirroredGrowth(
+  ctx: CanvasRenderingContext2D, growth: Growth, width: number, height: number, mirror: MirrorMode,
+) {
+  if (growth.form.style === 'organic') return
+  forEachMirrorPass(ctx, width, height, mirror, () => {
+    drawFormPass(ctx, width, height, growth.form, growth.pass)
+  })
+}
+
 export function renderMirroredArtwork(
   ctx: CanvasRenderingContext2D,
   width: number,
@@ -136,11 +146,8 @@ export function renderMirroredArtwork(
 ) {
   drawArtworkBackground(ctx, width, height)
 
-  const segments = marks.flatMap(mark => mark.points.slice(1).map((point, i) => ({
-    mark, index: i + 1, order: point.order ?? 0,
-  })))
-  segments.sort((a, b) => a.order - b.order)
-  for (const { mark, index } of segments) {
-    drawMirroredSegment(ctx, mark, index, width, height, mirror)
+  for (const item of paintJournal(marks)) {
+    if ('form' in item) drawMirroredGrowth(ctx, item, width, height, mirror)
+    else drawMirroredSegment(ctx, item.mark, item.index, width, height, mirror)
   }
 }
