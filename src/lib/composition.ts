@@ -2,7 +2,15 @@ import type { MusicFrame } from './liveMusic'
 
 export type Composition = 'organic' | 'geometric' | 'expressive'
 export type Passage = 'opening' | 'verse' | 'rise' | 'refrain' | 'bridge' | 'ending'
+export interface BrushPass {
+  from: number
+  to: number
+  order: number
+}
+
 export interface Form {
+  duration: number
+  passes: BrushPass[]
   style: Composition
   root: number
   x: number
@@ -101,6 +109,9 @@ export class CompositionPlan {
     const ix = (arm + Math.round(pitch * 4) + Math.floor(n / 4)) % colors.length
     this.lastForm = time
     return {
+      // Milliseconds of playback. Let a drop move faster, but keep it visible.
+      duration: f.drop ? 680 : 1250 + span * 1800 - power * 520,
+      passes: [],
       style: this.style, root, seed,
       x: 0.5 + Math.cos(angle) * span * (n % 2 ? -1 : 1),
       y: limit(0.5 + Math.sin(angle) * span, 0.055, 0.945),
@@ -112,7 +123,13 @@ export class CompositionPlan {
   }
 }
 
-export function drawForm(ctx: CanvasRenderingContext2D, w: number, h: number, form: Form) {
+// Each pass deposits only new pigment. Use a fixed path and interpolate its
+// endpoints so previously painted bristles stay put as the tip advances.
+export function drawFormPass(
+  ctx: CanvasRenderingContext2D, w: number, h: number, form: Form, pass: BrushPass,
+) {
+  const {from, to} = pass
+  if (to <= from) return
   const {style, seed, color, edge, opacity} = form
   const unit = Math.min(w, h)
   const dx = (form.x - 0.5) * w, dy = (form.y - form.root) * h
@@ -132,6 +149,26 @@ export function drawForm(ctx: CanvasRenderingContext2D, w: number, h: number, fo
     const offset = bend + (seed % 2 ? 1 : -1) * width * 1.6
     const jointX = rootX + dx * 0.58 + nx * offset
     const jointY = rootY + dy * 0.58 + ny * offset
+    // Clip on whole device pixels. Adjacent antialiased diagonal clips would
+    // leave fine seams in translucent facets, especially at high zoom.
+    const matrix = ctx.getTransform()
+    const horizontal = Math.abs(matrix.a * dx + matrix.c * dy) >= Math.abs(matrix.b * dx + matrix.d * dy)
+    const project = (px: number, py: number) => horizontal
+      ? matrix.a * px + matrix.c * py + matrix.e
+      : matrix.b * px + matrix.d * py + matrix.f
+    const radius = width * 0.46 * Math.hypot(matrix.a, matrix.b)
+    const extent = [project(rootX, rootY), project(x, y), project(x - nx * width, y - ny * width),
+      project(jointX, jointY) - radius, project(jointX, jointY) + radius]
+    const lo = Math.floor(Math.min(...extent)) - 2
+    const hi = Math.ceil(Math.max(...extent)) + 2
+    const cut = (t: number) => Math.round(lo + (hi - lo) * (extent[1] >= extent[0] ? t : 1 - t))
+    const start = cut(from), end = cut(to)
+    ctx.resetTransform()
+    ctx.beginPath()
+    if (horizontal) ctx.rect(start, 0, end - start, ctx.canvas.height)
+    else ctx.rect(0, start, ctx.canvas.width, end - start)
+    ctx.clip()
+    ctx.setTransform(matrix)
     const paths = [
       [rootX, rootY, jointX, jointY, x, y],
       [rootX, rootY, jointX, jointY, x - nx * width, y - ny * width],
@@ -162,18 +199,31 @@ export function drawForm(ctx: CanvasRenderingContext2D, w: number, h: number, fo
     ctx.restore()
     return
   }
-  const trace = (offset: number, reverse: boolean, move: boolean, grain = 0) => {
-    for (let i = 0; i <= steps; i++) {
-      const t = (reverse ? steps - i : i) / steps
+  const trace = (offset: number, reverse: boolean, move: boolean, grain = 0, delay = 0) => {
+    const start = limit((from - delay) / (1 - delay), 0, 1) * steps
+    const end = limit((to - delay) / (1 - delay), 0, 1) * steps
+    if (end <= start) return
+    const vertex = (i: number, first: boolean) => {
+      const t = i / steps
       const swell = Math.sin(Math.PI * t) ** (dry ? 0.42 : 1)
       const curve = bend * swell * (1.45 - 2.25 * t)
-      const taper = swell * (0.35 + 0.65 * (1 - t))
-      const jitter = dry ? (noise(seed + i * 11 + grain) - 0.5) * 0.47 : 0
+      const taper = swell * (1 - 0.65 * t)
+      const k = reverse ? steps - i : i
+      const j = Math.floor(k)
+      const sample = (n: number) => noise(seed + n * 11 + grain)
+      const jitter = dry ? (sample(j) + (sample(j+1) - sample(j)) * (k-j) - 0.5) * 0.47 : 0
       const dist = curve + (offset + jitter) * width * taper
       const x = rootX + dx * t + nx * dist, y = rootY + dy * t + ny * dist
-      if (!i && move) ctx.moveTo(x, y)
+      if (first && move) ctx.moveTo(x, y)
       else ctx.lineTo(x, y)
     }
+    vertex(reverse ? end : start, true)
+    if (reverse) {
+      for (let i = Math.ceil(end) - 1; i > start; i--) vertex(i, false)
+    } else {
+      for (let i = Math.floor(start) + 1; i < end; i++) vertex(i, false)
+    }
+    vertex(reverse ? start : end, false)
   }
   ctx.save()
   const wash = ctx.createRadialGradient(rootX, rootY, 0, rootX, rootY, len)
@@ -182,8 +232,9 @@ export function drawForm(ctx: CanvasRenderingContext2D, w: number, h: number, fo
   wash.addColorStop(1, edge)
   for (const [lo, hi, alpha] of [[-1.35,1.1,0.11],[-0.7,0.72,0.72],[-0.55,0.09,0.62],[0.08,0.22,0.32]]) {
     ctx.beginPath()
-    trace(lo, false, true)
-    trace(hi, true, false)
+    const delay = hi === 1.1 ? 0 : hi === 0.72 ? 0.025 : 0.065
+    trace(lo, false, true, 0, delay)
+    trace(hi, true, false, 0, delay)
     ctx.closePath()
     ctx.fillStyle = hi === 0.09 ? '#101220' : wash
     ctx.globalAlpha = opacity * alpha
@@ -191,7 +242,7 @@ export function drawForm(ctx: CanvasRenderingContext2D, w: number, h: number, fo
   }
   for (let i = 0; i < (dry ? 15 : 12); i++) {
     ctx.beginPath()
-    trace((noise(seed + i * 3) - 0.5) * 2.1, false, true, i)
+    trace((noise(seed + i * 3) - 0.5) * 2.1, false, true, i, 0.12 * noise(seed + i + 13))
     ctx.strokeStyle = i % 3 ? edge : '#fff3d9'
     ctx.lineWidth = unit * (dry ? 0.0038 : 0.00095)
     ctx.globalAlpha = opacity * (i === 0 ? 0.88 : dry ? 0.2 : 0.32)
@@ -201,6 +252,7 @@ export function drawForm(ctx: CanvasRenderingContext2D, w: number, h: number, fo
     ctx.fillStyle = edge
     for (let i = 0; i < 34; i++) {
       const t = noise(seed + i * 7)
+      if (t < from || t >= to) continue
       const dist = width * (noise(seed + i * 9) - 0.5) * 2
       ctx.beginPath()
       ctx.arc(rootX + dx * t + nx * dist, rootY + dy * t + ny * dist,

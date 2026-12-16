@@ -7,7 +7,7 @@ import type { Composition } from '../../lib/composition'
 import type { AutoBrush } from '../../lib/autoPainter'
 import { advanceVocalPainter, createPaintDirector } from '../../lib/autoPainter'
 import { exportArtwork } from '../../lib/exportArtwork'
-import { drawMirroredSegment, renderMirroredArtwork } from '../../lib/mirror'
+import { drawMirroredGrowth, drawMirroredSegment, renderMirroredArtwork } from '../../lib/mirror'
 import type { MirrorMode } from '../../lib/mirror'
 import { palettes } from '../../lib/palettes'
 
@@ -165,7 +165,10 @@ export default function PaintingCanvas({
           for (const segment of update.segments) {
             drawMirroredSegment(ctx, segment.mark, segment.index, width, height, config.mirror)
           }
-          const active = directorRef.current.active !== null
+          for (const growth of update.growth) {
+            drawMirroredGrowth(ctx, growth, width, height, config.mirror)
+          }
+          const active = directorRef.current.active !== null || update.growth.length > 0
           if (active !== lastPaintingRef.current) {
             setPainting(active)
             lastPaintingRef.current = active

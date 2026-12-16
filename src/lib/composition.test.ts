@@ -51,3 +51,34 @@ describe('composition', () => {
     expect(d.plan.passage).toBe('ending')
   })
 })
+
+describe('progressive painting', () => {
+  it('starts with a short stroke and keeps painting through a vocal gap', () => {
+    const d = createPaintDirector(42)
+    const opening = advanceVocalPainter(d, 60, 0.8, 'paint', colors, 65, 70, 63, frame)
+    const {form, pass} = opening.growth[0]
+    expect(pass.from).toBe(0)
+    expect(pass.to).toBeLessThan(0.1)
+    expect(form.passes).toHaveLength(1)
+    advanceVocalPainter(d, 0, 0, 'paint', colors, 65, 70)
+    expect(form.passes).toHaveLength(1)
+    for (let i = 0; i < 100; i++) advanceVocalPainter(d, 34, 0, 'paint', colors, 65, 70)
+    expect(d.growing).toHaveLength(0)
+    expect(form.passes.at(-1)?.to).toBe(1)
+    form.passes.forEach((p, i) => {
+      expect(p.from).toBe(i ? form.passes[i-1].to : 0)
+      expect(p.to).toBeGreaterThan(p.from)
+    })
+  })
+
+  it('lets a drop overlap a growing ribbon without completing either instantly', () => {
+    const d = createPaintDirector(42)
+    advanceVocalPainter(d, 60, 0.8, 'paint', colors, 65, 70, 63, frame)
+    for (let i = 0; i < 9; i++) advanceVocalPainter(d, 100, 0, 'paint', colors, 65, 70)
+    const update = advanceVocalPainter(d, 34, 0, 'paint', colors, 65, 70, 0, {...frame, drop:true})
+    expect(update.growth).toHaveLength(2)
+    expect(update.growth.every(g => g.pass.to < 1)).toBe(true)
+    expect(update.growth[0].pass.from).toBe(0)
+    expect(update.growth[1].pass.from).toBeGreaterThan(0)
+  })
+})

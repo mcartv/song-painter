@@ -1,5 +1,5 @@
-import { CompositionPlan, drawForm } from './composition'
-import type { Composition, Form } from './composition'
+import { CompositionPlan, drawFormPass } from './composition'
+import type { BrushPass, Composition, Form } from './composition'
 import type { MusicFrame } from './liveMusic'
 
 export type AutoBrush =
@@ -32,6 +32,7 @@ export interface PaintMark {
 }
 
 export interface PaintDirector {
+  growing: Form[]
   plan: CompositionPlan
   beats: number
   phraseDurationMs: number
@@ -45,6 +46,7 @@ export interface PaintDirector {
   y: number
   heading: number
   nextId: number
+  inkCount: number
   sequence: number
   seed: number
   occupancy: Uint16Array
@@ -54,7 +56,13 @@ export interface PaintDirector {
   phraseCount: number
 }
 
+export interface Growth {
+  form: Form
+  pass: BrushPass
+}
+
 export interface StrokeUpdate {
+  growth: Growth[]
   segments: Array<{ mark: PaintMark; index: number }>
   started: boolean
   finished: boolean
@@ -119,10 +127,10 @@ export function lerpPaletteColor(colors: string[], t: number): string {
 
 export function createPaintDirector(seed = 1, style: Composition = 'organic'): PaintDirector {
   return {
-    plan: new CompositionPlan(seed, style), beats: 0,
+    growing: [], plan: new CompositionPlan(seed, style), beats: 0,
     marks: [], active: null, elapsed: 0, voiceTime: 0, quietTime: 0,
     phraseDurationMs: 0, smoothedPitch: 0.5, x: 0.5, y: 0.5,
-    heading: 0, nextId: 1, sequence: 0, seed, occupancy: new Uint16Array(144),
+    heading: 0, nextId: 1, inkCount: 0, sequence: 0, seed, occupancy: new Uint16Array(144),
     notePitch: 0, lastTurn: -Infinity, lastAccent: -Infinity, phraseCount: 0,
   }
 }
@@ -179,7 +187,7 @@ export function advanceVocalPainter(
   features?: MusicFrame, progress = 0,
 ): StrokeUpdate {
   const d = director
-  const result: StrokeUpdate = { segments: [], started: false, finished: false }
+  const result: StrokeUpdate = { growth: [], segments: [], started: false, finished: false }
   if (!colors.length || !Number.isFinite(dtMs) || dtMs <= 0) return result
   const dt = clamp(dtMs, 0, 100)
   d.elapsed += dt
@@ -218,7 +226,7 @@ export function advanceVocalPainter(
       if (d.elapsed - d.lastTurn > 95 && (features?.syllable || Math.abs(interval) > 1.8)) {
         const direction = interval !== 0 && Math.abs(interval) > 0.8
           ? (interval > 0 ? -1 : 1) * (Math.cos(d.heading) >= 0 ? 1 : -1)
-          : (seeded(mark.seed + d.sequence) > 0.5 ? 1 : -1)
+          : (seeded(mark.seed + d.inkCount) > 0.5 ? 1 : -1)
         d.heading += direction * clamp(0.45 + Math.abs(interval) * 0.12, 0.45, 1.45)
         if (pitchMidi > 0) d.notePitch = pitchMidi
         d.lastTurn = d.elapsed
@@ -252,7 +260,24 @@ export function advanceVocalPainter(
   const first = result.segments[0]
   if (features && first && (result.started || features.syllable || features.drop ||
       features.beat || d.elapsed - d.plan.lastForm > 6000)) {
-    first.mark.points[first.index].form = d.plan.form(d.elapsed, d.smoothedPitch, features, colors, intensity)
+    const form = d.plan.form(d.elapsed, d.smoothedPitch, features, colors, intensity)
+    if (form) {
+      first.mark.points[first.index].form = form
+      d.growing.push(form)
+    }
+  }
+  d.inkCount += result.segments.length
+  // Time comes from the audio element. Keep painting after the pen lifts,
+  // including instrumental gaps. Pause and seek are handled by the player.
+  for (let i = d.growing.length - 1; i >= 0; i--) {
+    const form = d.growing[i]
+    const from = form.passes.at(-1)?.to ?? 0
+    const speed = 0.82 + 0.36 * clamp(features?.music ?? vocalLevel, 0, 1)
+    const to = Math.min(1, from + dt * speed / form.duration)
+    const pass = {from, to, order: ++d.sequence}
+    form.passes.push(pass)
+    result.growth.push({ form, pass })
+    if (to === 1) d.growing.splice(i, 1)
   }
   return result
 }
@@ -294,8 +319,6 @@ export function drawPaintSegment(
 
   const from = mark.points[index - 1]
   const to = mark.points[index]
-
-  if (to.form) drawForm(ctx, width, height, to.form)
 
   const fx = from.x * width
   const fy = from.y * height
@@ -427,18 +450,27 @@ export function drawPaintSegment(
   ctx.restore()
 }
 
-export function renderAutoArtwork(
-  ctx: CanvasRenderingContext2D,
-  width: number,
-  height: number,
-  marks: PaintMark[],
-) {
-  drawArtworkBackground(ctx, width, height)
-
+// Reconstruct exactly the interleaving of ink, beats and partial ribbons.
+export function paintJournal(marks: PaintMark[]) {
+  const journal: Array<({mark: PaintMark, index: number} | Growth) & {order: number}> = []
   for (const mark of marks) {
-    for (let i = 1; i < mark.points.length; i++) {
-      drawPaintSegment(ctx, mark, i, width, height)
+    for (let index = 1; index < mark.points.length; index++) {
+      const point = mark.points[index]
+      journal.push({ mark, index, order: point.order ?? 0 })
+      if (point.form) {
+        for (const pass of point.form.passes) journal.push({form: point.form, pass, order: pass.order})
+      }
     }
   }
+  return journal.sort((a, b) => a.order - b.order)
 }
 
+export function renderAutoArtwork(
+  ctx: CanvasRenderingContext2D, width: number, height: number, marks: PaintMark[],
+) {
+  drawArtworkBackground(ctx, width, height)
+  for (const item of paintJournal(marks)) {
+    if ('form' in item) drawFormPass(ctx, width, height, item.form, item.pass)
+    else drawPaintSegment(ctx, item.mark, item.index, width, height)
+  }
+}

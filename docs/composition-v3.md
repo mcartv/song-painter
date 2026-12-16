@@ -35,3 +35,18 @@ Tests cover silence, density, repeatable geometry, grouped beats, drops, and
 the ending alongside the existing playback feature and brush tests. The browser
 smoke test used a generated WAV in headless Chromium. Audition your own tracks
 to judge musical accuracy and visual balance.
+
+### Progressive strokes
+
+Large forms grow over playback time, with faster passes on drops. Their
+bristles and pigment layers start at slightly different times. A form can
+finish across a short vocal gap. Pausing freezes it, and changing style,
+resizing or exporting replays only the portions already painted. A song
+ending mid-stroke leaves the last stroke unfinished. Small beat accents
+remain immediate. The journal stores one extra entry per active form per
+analysis update, increasing the work for replay and export on long tracks.
+
+The same simulated sustained note is shown at three points in playback.
+Rows show Organic, Geometric and Expressive.
+
+![Early, middle and late brush passes](progressive-strokes.png)
