@@ -136,11 +136,11 @@ export function renderMirroredArtwork(
 ) {
   drawArtworkBackground(ctx, width, height)
 
-  forEachMirrorPass(ctx, width, height, mirror, () => {
-    for (const mark of marks) {
-      for (let i = 1; i < mark.points.length; i++) {
-        drawPaintSegment(ctx, mark, i, width, height)
-      }
-    }
-  })
+  const segments = marks.flatMap(mark => mark.points.slice(1).map((point, i) => ({
+    mark, index: i + 1, order: point.order ?? 0,
+  })))
+  segments.sort((a, b) => a.order - b.order)
+  for (const { mark, index } of segments) {
+    drawMirroredSegment(ctx, mark, index, width, height, mirror)
+  }
 }

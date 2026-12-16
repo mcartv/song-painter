@@ -10,10 +10,7 @@
     "test": "vitest run"
   },
   "dependencies": {
-    "@audio/neural-runtime": "^0.2.0",
-    "@audio/neural-separate": "^0.7.0",
     "lucide-react": "^0.468.0",
-    "onnxruntime-web": "^1.31.1",
     "react": "^19.2.0",
     "react-dom": "^19.2.0"
   },

@@ -1,3 +1,5 @@
+import type { MusicFrame } from './liveMusic'
+
 export type AutoBrush =
   | 'surprise'
   | 'block'
@@ -13,6 +15,7 @@ export interface PaintPoint {
   pressure: number
   color?: string
   pitchNorm?: number
+  order?: number
 }
 
 export interface PaintMark {
@@ -39,6 +42,13 @@ export interface PaintDirector {
   y: number
   heading: number
   nextId: number
+  sequence: number
+  seed: number
+  occupancy: Uint16Array
+  notePitch: number
+  lastTurn: number
+  lastAccent: number
+  phraseCount: number
 }
 
 export interface StrokeUpdate {
@@ -104,305 +114,152 @@ export function lerpPaletteColor(colors: string[], t: number): string {
   return `rgb(${r}, ${g}, ${b})`
 }
 
-export function createPaintDirector(): PaintDirector {
+export function createPaintDirector(seed = 1): PaintDirector {
   return {
-    marks: [],
-    active: null,
-    elapsed: 0,
-    voiceTime: 0,
-    quietTime: 0,
-    phraseDurationMs: 0,
-    smoothedPitch: 0.5,
-    x: 0.5,
-    y: 0.5,
-    heading: 0,
-    nextId: 1,
+    marks: [], active: null, elapsed: 0, voiceTime: 0, quietTime: 0,
+    phraseDurationMs: 0, smoothedPitch: 0.5, x: 0.5, y: 0.5,
+    heading: 0, nextId: 1, sequence: 0, seed, occupancy: new Uint16Array(144),
+    notePitch: 0, lastTurn: -Infinity, lastAccent: -Infinity, phraseCount: 0,
   }
 }
 
-function pickBrush(selected: AutoBrush): StrokeBrush {
+function pickBrush(selected: AutoBrush, seed: number): StrokeBrush {
   if (selected !== 'surprise') return selected
+  const choices: StrokeBrush[] = ['paint', 'paint', 'hair', 'hair', 'glow', 'block']
+  return choices[Math.floor(seeded(seed) * choices.length)]
+}
 
-  const choices: StrokeBrush[] = [
-    'paint',
-    'paint',
-    'hair',
-    'hair',
-    'glow',
-    'block',
-  ]
+const cell = (x: number, y: number) =>
+  Math.min(11, Math.max(0, Math.floor(y * 12))) * 12 +
+  Math.min(11, Math.max(0, Math.floor(x * 12)))
 
-  return choices[Math.floor(Math.random() * choices.length)]
+function occupy(d: PaintDirector, x: number, y: number) {
+  // Reserve both sides so bilateral reflections don't repeatedly crowd one area.
+  for (const px of [x, 1 - x]) {
+    const i = cell(px, y)
+    if (d.occupancy[i] < 65535) d.occupancy[i]++
+  }
+}
+
+function chooseAnchor(d: PaintDirector) {
+  // Pitch sets the preferred height; occupancy and seeded candidates prevent
+  // repeated central starts. Keep a margin for export and brush widths.
+  let best = Infinity, bx = 0.5, by = 0.5
+  const targetY = 0.82 - d.smoothedPitch * 0.64
+  for (let i = 0; i < 20; i++) {
+    const k = d.seed + d.phraseCount * 109 + i * 17
+    const x = 0.12 + seeded(k) * 0.76
+    const y = clamp(targetY + (seeded(k + 9) - 0.5) * 0.55, 0.12, 0.88)
+    const score = Math.log1p(d.occupancy[cell(x, y)]) * 0.7 +
+      Math.abs(y - targetY) * 2 + seeded(k + 5) * 0.13
+    if (score < best) { best = score; bx = x; by = y }
+  }
+  d.x = bx; d.y = by
+  const direction = seeded(d.seed + d.phraseCount * 11) * Math.PI * 2
+  // Near the border, start inward rather than clamp a stroke to the edge.
+  const inward = Math.atan2(0.5 - by, 0.5 - bx)
+  d.heading = Math.hypot(bx - 0.5, by - 0.5) > 0.27
+    ? inward + (seeded(d.seed + d.phraseCount * 21) - 0.5) * 1.4
+    : direction
+}
+
+function addAccent(d: PaintDirector, f: MusicFrame, colors: string[], intensity: number, result: StrokeUpdate) {
+  const id = d.nextId++
+  const seed = d.seed + id * 17.37
+  const angle = d.heading + Math.PI / 2
+  const cx = d.active ? d.x : 0.18 + seeded(seed) * 0.64
+  const cy = d.active ? d.y : 0.18 + seeded(seed + 2) * 0.64
+  const radius = (f.drop ? 0.14 : 0.035 + f.bass * 0.045) * (0.6 + intensity / 220)
+  const count = f.drop ? 3 : 1
+  for (let i = 0; i < count; i++) {
+    const a = angle + (i - (count - 1) / 2) * 0.48
+    const dx = Math.cos(a) * radius, dy = Math.sin(a) * radius
+    const color = lerpPaletteColor(colors, f.brightness > 0.2 ? 0.9 : 0.16 + f.bass * 0.35)
+    const mark: PaintMark = {
+      id: i === 0 ? id : d.nextId++, brush: f.drop ? 'block' : 'hair',
+      size: f.drop ? 0.013 : 0.005, opacity: f.drop ? 0.55 : 0.48, color, seed: seed + i,
+      points: [
+        { x: clamp(cx - dx, 0.06, 0.94), y: clamp(cy - dy, 0.06, 0.94), pressure: 0.25 },
+        { x: clamp(cx + dx * 0.35, 0.06, 0.94), y: clamp(cy + dy * 0.35, 0.06, 0.94), pressure: 0.9, order: ++d.sequence },
+        { x: clamp(cx + dx, 0.06, 0.94), y: clamp(cy + dy, 0.06, 0.94), pressure: 0.12, order: ++d.sequence },
+      ],
+    }
+    d.marks.push(mark)
+    occupy(d, cx, cy)
+    result.segments.push({mark, index: 1}, {mark, index: 2})
+  }
 }
 
 export function advanceVocalPainter(
-  director: PaintDirector,
-  dtMs: number,
-  vocalLevel: number,
-  brush: AutoBrush,
-  colors: string[],
-  intensity: number,
-  sensitivity: number,
-  pitchMidi = 0,
+  director: PaintDirector, dtMs: number, vocalLevel: number, brush: AutoBrush,
+  colors: string[], intensity: number, sensitivity: number, pitchMidi = 0,
+  features?: MusicFrame,
 ): StrokeUpdate {
-  const result: StrokeUpdate = {
-    segments: [],
-    started: false,
-    finished: false,
+  const d = director
+  const result: StrokeUpdate = { segments: [], started: false, finished: false }
+  if (!colors.length || !Number.isFinite(dtMs) || dtMs <= 0) return result
+  const dt = clamp(dtMs, 0, 100)
+  d.elapsed += dt
+  if (pitchMidi > 0 && Number.isFinite(pitchMidi)) {
+    const norm = clamp((pitchMidi - 45) / 36, 0, 1)
+    d.smoothedPitch += (norm - d.smoothedPitch) * (1 - Math.exp(-dt / 65))
   }
-
-  if (!colors.length || director.marks.length >= 2000) {
-    return result
-  }
-
-  const dt = clamp(dtMs, 0, 80)
-  director.elapsed += dt
-
-  if (Number.isFinite(pitchMidi) && pitchMidi > 0) {
-    const pitchNorm = clamp((pitchMidi - 45) / 36, 0, 1)
-    const alpha = 1 - Math.exp(-dt / 95)
-    director.smoothedPitch += (pitchNorm - director.smoothedPitch) * alpha
-  } else {
-    const decay = 1 - Math.exp(-dt / 600)
-    director.smoothedPitch += (0.5 - director.smoothedPitch) * decay
-  }
-
-  const startThreshold =
-    0.11 + (100 - clamp(sensitivity, 0, 100)) * 0.0034
-
-  const releaseThreshold = Math.max(0.025, startThreshold * 0.68)
-
-  const activeStroke = director.active !== null
-  const activeThreshold = activeStroke ? releaseThreshold : startThreshold
-
-  const activeVoice =
-    Number.isFinite(vocalLevel) && vocalLevel >= activeThreshold
-
+  const threshold = 0.085 + (100 - clamp(sensitivity, 0, 100)) * 0.0025
+  const activeVoice = Number.isFinite(vocalLevel) && vocalLevel >= threshold * (d.active ? 0.65 : 1)
   if (!activeVoice) {
-    director.voiceTime = 0
-    director.quietTime += dt
-
-    if (director.active && director.quietTime >= 110) {
-      director.active = null
-      director.phraseDurationMs = 0
-      result.finished = true
+    d.voiceTime = 0; d.quietTime += dt
+    if (d.active && d.quietTime >= 100) {
+      d.active = null; d.phraseDurationMs = 0; d.notePitch = 0; result.finished = true
     }
-
-    return result
-  }
-
-  director.quietTime = 0
-  director.voiceTime += dt
-
-  if (!director.active && director.voiceTime < 70) {
-    return result
-  }
-
-  if (!director.active) {
-    const id = director.nextId++
-    director.phraseDurationMs = 0
-
-    // Golden-angle orbital placement biased vertically by vocal pitch:
-    // high notes anchor higher on canvas; low notes anchor lower.
-    const orbit = id * 2.399963229728653
-    const ring = 0.06 + 0.16 * Math.sqrt((id % 17) / 17)
-    const jitterX = (seeded(id * 8.17) - 0.5) * 0.05
-    const jitterY = (seeded(id * 5.23) - 0.5) * 0.05
-
-    const pitchAnchorY = 0.72 - director.smoothedPitch * 0.44
-
-    director.x = clamp(
-      0.5 + Math.cos(orbit) * ring + jitterX,
-      0.14,
-      0.86,
-    )
-
-    director.y = clamp(
-      pitchAnchorY + Math.sin(orbit) * ring * 0.55 + jitterY,
-      0.14,
-      0.86,
-    )
-
-    const lateral = id % 2 === 0 ? 0 : Math.PI
-    director.heading =
-      lateral +
-      (0.5 - director.smoothedPitch) * 0.45 +
-      (seeded(id * 3.11) - 0.5) * 0.55
-
-    const selectedBrush = pickBrush(brush)
-    const pointColor = lerpPaletteColor(colors, director.smoothedPitch)
-
-    const mark: PaintMark = {
-      id,
-      brush: selectedBrush,
-      points: [
-        {
-          x: director.x,
-          y: director.y,
-          pressure: 0.14,
-          color: pointColor,
-          pitchNorm: director.smoothedPitch,
-        },
-      ],
-      size:
-        0.002 + Math.pow(clamp(intensity, 0, 100) / 100, 1.4) * 0.03,
-      color: pointColor,
-      opacity: 0.74 + seeded(id * 9.3) * 0.14,
-      seed: id * 17.37,
+  } else {
+    d.voiceTime += dt; d.quietTime = 0
+    if (!d.active && d.voiceTime >= 55) {
+      d.phraseCount++
+      chooseAnchor(d)
+      const id = d.nextId++, seed = d.seed + id * 17.37
+      const color = lerpPaletteColor(colors, d.smoothedPitch)
+      d.active = { id, brush: pickBrush(brush, seed), points: [{x:d.x,y:d.y,pressure:0.24,color}],
+        size: 0.003 + (clamp(intensity, 0, 100) / 100) ** 1.3 * 0.025,
+        color, opacity: 0.7 + seeded(seed) * 0.2, seed }
+      d.marks.push(d.active)
+      d.phraseDurationMs = 0; d.notePitch = pitchMidi; d.lastTurn = d.elapsed
+      result.started = true
     }
-
-    director.marks.push(mark)
-    director.active = mark
-    result.started = true
-  }
-
-  const mark = director.active
-  if (!mark) return result
-
-  director.phraseDurationMs += dt
-
-  const strength = clamp(
-    (vocalLevel - releaseThreshold) / Math.max(0.01, 1 - releaseThreshold),
-    0,
-    1,
-  )
-
-  // Sustained notes unlock wider, sweeping abstract arcs.
-  const sustainRatio = clamp((director.phraseDurationMs - 300) / 3700, 0, 1)
-  const speed = 0.032 + strength * 0.072 + sustainRatio * 0.038
-  const distance = (speed * dt) / 1000
-
-  const origin = mark.points[0]
-  const last = mark.points[mark.points.length - 1]
-  const pointCount = mark.points.length
-
-  const drift =
-    Math.sin(director.elapsed * 0.0011 + mark.seed) * 0.35 +
-    Math.sin(director.elapsed * 0.00047 + mark.seed * 0.7) * 0.18
-
-  const phraseAge = Math.min(1, pointCount / 90)
-  director.heading +=
-    Math.sin(director.elapsed * 0.002 + mark.seed * 0.1) * dt * 0.00055 +
-    drift * dt * 0.00023 * (0.45 + phraseAge)
-
-  // Long sustained phrases expand outward rather than collapsing into tight loops.
-  const pullRadius = 0.11 + strength * 0.07 + sustainRatio * 0.17
-  const distanceFromOrigin = Math.hypot(
-    director.x - origin.x,
-    director.y - origin.y,
-  )
-
-  if (distanceFromOrigin > pullRadius) {
-    const returnAngle = Math.atan2(
-      origin.y - director.y,
-      origin.x - director.x,
-    )
-
-    const difference = Math.atan2(
-      Math.sin(returnAngle - director.heading),
-      Math.cos(returnAngle - director.heading),
-    )
-
-    director.heading +=
-      clamp(difference, -1.2, 1.2) * Math.min(0.025, dt / 1600)
-  }
-
-  // Steer vertical trajectory gently toward current pitch height.
-  const pitchTargetY = clamp(0.78 - director.smoothedPitch * 0.56, 0.14, 0.86)
-  const verticalBias = clamp((pitchTargetY - director.y) * 2.2, -0.5, 0.5)
-  const dirX = Math.cos(director.heading)
-  const dirY = Math.sin(director.heading) + verticalBias * 0.18
-  director.heading = Math.atan2(dirY, dirX)
-
-  // Note-driven curvature on rising/falling melodies.
-  if (Number.isFinite(pitchMidi) && pitchMidi > 0) {
-    const previousPitch = director.lastPitch || 0
-    if (previousPitch > 0) {
-      const interval = pitchMidi - previousPitch
-      if (Math.abs(interval) < 7) {
-        director.pitchTurn =
-          (director.pitchTurn ?? 0) * 0.78 +
-          clamp(interval * 0.008, -0.024, 0.024)
+    const mark = d.active
+    if (mark) {
+      d.phraseDurationMs += dt
+      const interval = pitchMidi > 0 && d.notePitch > 0 ? pitchMidi - d.notePitch : 0
+      // Only rotate on a note/syllable event, not continuous drift or vibrato.
+      if (d.elapsed - d.lastTurn > 95 && (features?.syllable || Math.abs(interval) > 1.8)) {
+        const direction = interval !== 0 && Math.abs(interval) > 0.8
+          ? (interval > 0 ? -1 : 1) * (Math.cos(d.heading) >= 0 ? 1 : -1)
+          : (seeded(mark.seed + d.sequence) > 0.5 ? 1 : -1)
+        d.heading += direction * clamp(0.45 + Math.abs(interval) * 0.12, 0.45, 1.45)
+        if (pitchMidi > 0) d.notePitch = pitchMidi
+        d.lastTurn = d.elapsed
+      } else if (!d.notePitch && pitchMidi > 0) d.notePitch = pitchMidi
+      const strength = clamp(vocalLevel, 0, 1)
+      const distance = (0.075 + strength * 0.095) * dt / 1000
+      let nx = d.x + Math.cos(d.heading) * distance
+      let ny = d.y + Math.sin(d.heading) * distance
+      // A long sustain is straight until it hits the safe canvas boundary;
+      // reflect rather than pinning the brush to the edge.
+      if (nx < 0.06 || nx > 0.94) { d.heading = Math.PI - d.heading; nx = d.x + Math.cos(d.heading) * distance }
+      if (ny < 0.06 || ny > 0.94) { d.heading = -d.heading; ny = d.y + Math.sin(d.heading) * distance }
+      d.x = clamp(nx, 0.06, 0.94); d.y = clamp(ny, 0.06, 0.94)
+      const last = mark.points[mark.points.length - 1]
+      const pressure = last.pressure + (0.15 + strength * 0.8 - last.pressure) * Math.min(1, dt / 85)
+      const p = { x:d.x, y:d.y, pressure, color:lerpPaletteColor(colors,d.smoothedPitch), pitchNorm:d.smoothedPitch, order:++d.sequence }
+      if (Math.hypot(p.x-last.x,p.y-last.y)>0.0003) {
+        mark.points.push(p); occupy(d,p.x,p.y)
+        result.segments.push({mark,index:mark.points.length-1})
       }
     }
-    director.lastPitch = pitchMidi
-  } else {
-    director.lastPitch = 0
   }
-
-  director.pitchTurn = (director.pitchTurn ?? 0) * Math.exp(-dt / 240)
-  director.heading +=
-    clamp(director.pitchTurn, -0.028, 0.028) * Math.min(1, dt / 20)
-
-  let nextX = director.x + Math.cos(director.heading) * distance
-  let nextY = director.y + Math.sin(director.heading) * distance
-
-  if (nextX < 0.08 || nextX > 0.92 || nextY < 0.08 || nextY > 0.92) {
-    const centerAngle = Math.atan2(0.5 - director.y, 0.5 - director.x)
-    director.heading += clamp(
-      Math.atan2(
-        Math.sin(centerAngle - director.heading),
-        Math.cos(centerAngle - director.heading),
-      ),
-      -0.065,
-      0.065,
-    )
-    nextX = director.x + Math.cos(director.heading) * distance
-    nextY = director.y + Math.sin(director.heading) * distance
+  if (features?.beat && d.elapsed - d.lastAccent > 150) {
+    addAccent(d, features, colors, intensity, result)
+    d.lastAccent = d.elapsed
   }
-
-  director.x = clamp(nextX, 0.08, 0.92)
-  director.y = clamp(nextY, 0.08, 0.92)
-
-  // Calligraphic pressure: quick swell on attack, rich body during sustained notes.
-  const growth = Math.min(1, pointCount / 10)
-  const sustainBoost = 1 + sustainRatio * 0.32
-  const taperOut =
-    pointCount > 140
-      ? Math.max(0.58, 1 - (pointCount - 140) / 420)
-      : 1
-
-  const targetPressure =
-    (0.14 +
-      Math.pow(strength, 1.25) *
-        (0.2 + (clamp(intensity, 0, 100) / 100) * 0.85)) *
-    growth *
-    sustainBoost *
-    taperOut
-
-  const pressure =
-    last.pressure + (targetPressure - last.pressure) * Math.min(1, dt / 75)
-
-  const point: PaintPoint = {
-    x: director.x,
-    y: director.y,
-    pressure: clamp(pressure, 0.06, 1.15),
-    color: lerpPaletteColor(colors, director.smoothedPitch),
-    pitchNorm: director.smoothedPitch,
-  }
-
-  if (Math.hypot(point.x - last.x, point.y - last.y) < 0.00004) {
-    return result
-  }
-
-  mark.points.push(point)
-
-  result.segments.push({
-    mark,
-    index: mark.points.length - 1,
-  })
-
-  if (mark.points.length >= 2400) {
-    const continuation: PaintMark = {
-      ...mark,
-      id: director.nextId++,
-      points: [{ ...point, pressure: point.pressure * 0.92 }],
-    }
-
-    director.marks.push(continuation)
-    director.active = continuation
-  }
-
   return result
 }
 
@@ -449,24 +306,7 @@ export function drawPaintSegment(
   const tx = to.x * width
   const ty = to.y * height
 
-  let x1 = fx
-  let y1 = fy
-  let cx = (fx + tx) * 0.5
-  let cy = (fy + ty) * 0.5
-  let x2 = (fx + tx) * 0.5
-  let y2 = (fy + ty) * 0.5
-
-  if (index >= 2) {
-    const prev = mark.points[index - 2]
-    const px = prev.x * width
-    const py = prev.y * height
-    x1 = (px + fx) * 0.5
-    y1 = (py + fy) * 0.5
-    cx = fx
-    cy = fy
-    x2 = (fx + tx) * 0.5
-    y2 = (fy + ty) * 0.5
-  }
+  const x1 = fx, y1 = fy, x2 = tx, y2 = ty
 
   const dx = x2 - x1
   const dy = y2 - y1
@@ -486,7 +326,7 @@ export function drawPaintSegment(
     const ox = nx * offset
     const oy = ny * offset
     ctx.moveTo(x1 + ox, y1 + oy)
-    ctx.quadraticCurveTo(cx + ox, cy + oy, x2 + ox, y2 + oy)
+    ctx.lineTo(x2 + ox, y2 + oy)
   }
 
   const strokeCurve = (offset: number, thickness: number, alpha: number) => {
@@ -531,9 +371,9 @@ export function drawPaintSegment(
       ctx.globalAlpha = mark.opacity * 0.2
       ctx.lineWidth = Math.max(0.45, size * 0.08)
       ctx.beginPath()
-      for (let i = 0; i < 5; i++) {
+      for (let i = 0; i < 3; i++) {
         const offset =
-          (seeded(mark.seed + index * 3.7 + i * 11.2) - 0.5) * size * 1.45
+          (seeded(mark.seed + i * 11.2) - 0.5) * size * 1.45
         traceCurve(offset)
       }
       ctx.stroke()
@@ -541,9 +381,9 @@ export function drawPaintSegment(
       ctx.globalAlpha = mark.opacity * 0.34
       ctx.lineWidth = Math.max(0.35, size * 0.045)
       ctx.beginPath()
-      for (let i = 5; i < 10; i++) {
+      for (let i = 3; i < 6; i++) {
         const offset =
-          (seeded(mark.seed + index * 3.7 + i * 11.2) - 0.5) * size * 1.45
+          (seeded(mark.seed + i * 11.2) - 0.5) * size * 1.45
         traceCurve(offset)
       }
       ctx.stroke()
@@ -560,7 +400,7 @@ export function drawPaintSegment(
       for (let i = 0; i < 4; i++) {
         const offset =
           (i - 3.5) * size * 0.19 +
-          (seeded(mark.seed + i + index * 0.33) - 0.5) * size * 0.07
+          (seeded(mark.seed + i) - 0.5) * size * 0.07
         traceCurve(offset)
       }
       ctx.stroke()
@@ -571,7 +411,7 @@ export function drawPaintSegment(
       for (let i = 4; i < 8; i++) {
         const offset =
           (i - 3.5) * size * 0.19 +
-          (seeded(mark.seed + i + index * 0.33) - 0.5) * size * 0.07
+          (seeded(mark.seed + i) - 0.5) * size * 0.07
         traceCurve(offset)
       }
       ctx.stroke()
@@ -605,3 +445,4 @@ export function renderAutoArtwork(
     }
   }
 }
+

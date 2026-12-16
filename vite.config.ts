@@ -5,14 +5,6 @@ import react from '@vitejs/plugin-react'
 export default defineConfig({
     plugins: [react()],
 
-    optimizeDeps: {
-        exclude: [
-            'onnxruntime-web',
-            '@audio/neural-runtime',
-            '@audio/neural-separate',
-        ],
-    },
-
     worker: {
         format: 'es',
     },
@@ -23,3 +15,4 @@ export default defineConfig({
         clearMocks: true,
     },
 })
+

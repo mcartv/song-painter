@@ -111,9 +111,9 @@ describe('renderMirroredArtwork', () => {
       const scaleMock = ctx.scale as unknown as ReturnType<typeof vi.fn>
 
       if (mode === 'radial6' || mode === 'radial8') {
-        expect(translateMock.mock.calls.length).toBe(expectedTransforms * 2)
+        expect(translateMock.mock.calls.length).toBe(expectedTransforms * 2 * (director.marks[0].points.length - 1))
       } else {
-        expect(translateMock.mock.calls.length).toBe(expectedTransforms)
+        expect(translateMock.mock.calls.length).toBe(expectedTransforms * (director.marks[0].points.length - 1))
       }
 
       // Verify no aspect-distorting 0.5 scaling is ever used.
@@ -124,3 +124,4 @@ describe('renderMirroredArtwork', () => {
     }
   })
 })
+

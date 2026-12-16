@@ -103,7 +103,8 @@ export function useAudioPlayer() {
                 const context = new AudioContext()
                 const analyser = context.createAnalyser()
 
-                analyser.fftSize = 2048
+                analyser.fftSize = 4096
+                analyser.smoothingTimeConstant = 0
 
                 const source = context.createMediaElementSource(audio)
 
@@ -228,3 +229,4 @@ export function useAudioPlayer() {
         handleAudioError,
     }
 }
+
