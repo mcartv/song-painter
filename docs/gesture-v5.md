@@ -52,3 +52,16 @@ a 4.8-second limit during continuous backing. Gesture folds backing accents
 into the brush instead of scattering dots. Silence stops the brush.
 Use Vocals for strict vocal gating. Dense instrumental sounds can still be
 mistaken for vocals, and the fallback cannot separate stems.
+
+## Beat movement
+
+![Seven simulated hits over a held pitch, cropped from the canvas](rhythm.gif)
+
+In Vocals + rhythm and Music, each detected attack briefly lifts the pen and
+returns it to its melodic path over about 123 ms. Drops get a larger movement.
+At the top edge the pulse turns inward. Vocals alone retains straight sustains.
+Quick attacks can retrigger after 90 ms, with stricter spectral filtering for
+close hits. Sustained bass does not repeatedly trigger the effect. Background
+tabs, slow frames and overlapping sounds may hide or add transients.
+The silent example uses seven simulated beat events. The analyzer test uses
+a held tone and seven bass attacks including three spaced 133 ms apart.

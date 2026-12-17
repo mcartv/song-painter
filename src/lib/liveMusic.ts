@@ -7,6 +7,7 @@ export interface MusicFrame {
   confidence: number
   syllable: boolean
   beat: boolean
+  hitStrength?: number
   drop: boolean
   bass: number
   brightness: number
@@ -71,9 +72,15 @@ export class LiveMusicAnalyzer {
     this.musicPeak = Math.max(0.04, energy, this.musicPeak * Math.exp(-dt / 8))
     const vocal = clamp(tonalVoice / this.vocalPeak) * clamp(confidence * 1.5)
     const music = clamp(energy / this.musicPeak)
-    const beat = this.initialized && time - this.lastBeat > 0.19 &&
-      energy > 0.012 && (flux > Math.max(0.025, this.fluxAverage * 2.1) ||
-      (bass > 0.008 && bass > this.slowBass * 1.65 && bass > this.lastBass * 1.25 && bassPower > totalPower * 0.12))
+    // Allow a fresh kick or sharp attack inside the old 190 ms window.
+    // Require a new rise so a sustained bass note cannot retrigger itself.
+    const gap = time - this.lastBeat
+    const bassAttack = bass > Math.max(0.008, this.slowBass * 1.22, this.lastBass * 1.23)
+      && bassPower > totalPower * 0.08
+    const fluxAttack = flux > Math.max(0.025, this.fluxAverage * (gap < 0.19 ? 2.85 : 2.1))
+    const beat = this.initialized && gap >= 0.09 && energy > 0.012 && (bassAttack || fluxAttack)
+    const hitStrength = beat ? clamp(0.55 * Math.max(0, bass - this.lastBass) /
+      Math.max(0.015, energy) + 0.45 * flux / Math.max(0.06, this.fluxAverage * 5)) : 0
     const drop = beat && time - this.lastDrop > 2 && this.initialized &&
       bass > Math.max(0.025, this.slowBass * 2.6) && energy > Math.max(0.05, this.slowEnergy * 1.55)
     const pitchChange = midi > 0 && this.lastPitch > 0 && Math.abs(midi - this.lastPitch) > 1.7
@@ -93,7 +100,7 @@ export class LiveMusicAnalyzer {
     this.lastVocalRms = voiceRms
     this.lastBass = bass
     this.initialized = true
-    return { vocal, music, pitch: midi, confidence, syllable, beat, drop,
+    return { vocal, music, pitch: midi, confidence, syllable, beat, hitStrength, drop,
       bass: clamp(bass / Math.max(0.01, energy)), brightness: clamp(highPower / Math.max(1e-9, totalPower)) }
   }
 
