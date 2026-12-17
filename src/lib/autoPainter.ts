@@ -1,3 +1,4 @@
+import { SongMood } from './songMood'
 import { drawOrganicStrip, nextNib } from './organicStroke'
 import type { Nib } from './organicStroke'
 import { CompositionPlan, drawFormPass } from './composition'
@@ -22,6 +23,7 @@ export interface PaintPoint {
   order?: number
   form?: Form
   nib?: Nib
+  pigment?: string
 }
 
 export interface PaintMark {
@@ -37,6 +39,7 @@ export interface PaintMark {
 }
 
 export interface PaintDirector {
+  mood: SongMood
   growing: Form[]
   plan: CompositionPlan
   beats: number
@@ -111,9 +114,9 @@ function parseHexRgb(hex: string): [number, number, number] {
   return rgb
 }
 
-export function lerpPaletteColor(colors: string[], t: number): string {
+export function lerpPaletteColor(colors: string[], t: number, mood?: SongMood): string {
   if (colors.length === 0) return '#ffffff'
-  if (colors.length === 1) return colors[0]
+  if (colors.length === 1) return mood ? mood.tint(parseHexRgb(colors[0])) : colors[0]
 
   const clamped = clamp(t, 0, 1)
   const scaled = clamped * (colors.length - 1)
@@ -127,12 +130,13 @@ export function lerpPaletteColor(colors: string[], t: number): string {
   const g = Math.round(g1 + (g2 - g1) * frac)
   const b = Math.round(b1 + (b2 - b1) * frac)
 
+  if (mood) return mood.tint([r, g, b])
   return `rgb(${r}, ${g}, ${b})`
 }
 
 export function createPaintDirector(seed = 1, style: Composition = 'organic'): PaintDirector {
   return {
-    growing: [], plan: new CompositionPlan(seed, style), beats: 0,
+    mood: new SongMood(), growing: [], plan: new CompositionPlan(seed, style), beats: 0,
     marks: [], active: null, elapsed: 0, voiceTime: 0, quietTime: 0,
     phraseDurationMs: 0, smoothedPitch: 0.5, x: 0.5, y: 0.5,
     heading: 0, nextId: 1, inkCount: 0, sequence: 0, seed, occupancy: new Uint16Array(144),
@@ -158,19 +162,19 @@ function occupy(d: PaintDirector, x: number, y: number) {
   }
 }
 
-function addAccent(d: PaintDirector, f: MusicFrame, colors: string[], intensity: number, result: StrokeUpdate) {
+function addAccent(d: PaintDirector, f: MusicFrame, colors: string[], intensity: number, result: StrokeUpdate, mood?: SongMood) {
   const id = d.nextId++
   const seed = d.seed + id * 17.37
   const angle = d.heading + (f.drop ? 0.7 : Math.PI / 2)
   const anchor = d.plan.anchor(d.smoothedPitch, d.beats, d.occupancy)
   const cx = d.active ? d.x : anchor.x
   const cy = d.active ? d.y : anchor.y
-  const radius = (f.drop ? 0.065 : 0.005 + f.bass * 0.013) * (0.6 + intensity / 220)
+  const radius = (f.drop ? (mood ? 0.03 : 0.065) : 0.005 + f.bass * 0.013) * (0.6 + intensity / 220)
   const count = f.drop ? 3 : 1
   for (let i = 0; i < count; i++) {
     const a = angle + (i - (count - 1) / 2) * 0.48
     const dx = Math.cos(a) * radius, dy = Math.sin(a) * radius
-    const color = lerpPaletteColor(colors, f.brightness > 0.2 ? 0.9 : 0.16 + f.bass * 0.35)
+    const color = lerpPaletteColor(colors, f.brightness > 0.2 ? 0.9 : 0.16 + f.bass * 0.35, mood)
     const mark: PaintMark = {
       id: i === 0 ? id : d.nextId++, brush: f.drop ? 'block' : 'paint',
       size: f.drop ? 0.023 : 0.007, opacity: f.drop ? 0.56 : 0.32, color, seed: seed + i,
@@ -189,12 +193,14 @@ function addAccent(d: PaintDirector, f: MusicFrame, colors: string[], intensity:
 export function advanceVocalPainter(
   director: PaintDirector, dtMs: number, vocalLevel: number, brush: AutoBrush,
   colors: string[], intensity: number, sensitivity: number, pitchMidi = 0,
-  features?: MusicFrame, progress = 0,
+  features?: MusicFrame, progress = 0, followMood = false,
 ): StrokeUpdate {
   const d = director
   const result: StrokeUpdate = { growth: [], segments: [], started: false, finished: false }
   if (!colors.length || !Number.isFinite(dtMs) || dtMs <= 0) return result
   const dt = clamp(dtMs, 0, 100)
+  const mood = followMood && features ? d.mood : undefined
+  if (features) d.mood.listen(features, dt)
   d.elapsed += dt
   d.plan.listen(dt, d.elapsed, features?.music ?? vocalLevel, progress, !!features?.drop)
   if (pitchMidi > 0 && Number.isFinite(pitchMidi)) {
@@ -214,8 +220,9 @@ export function advanceVocalPainter(
       d.phraseCount++
       Object.assign(d, d.plan.anchor(d.smoothedPitch, d.phraseCount, d.occupancy))
       const id = d.nextId++, seed = d.seed + id * 17.37
-      const color = lerpPaletteColor(colors, d.smoothedPitch)
-      const pigment = colors[Math.floor(seeded(seed + 41) * colors.length)]
+      const color = lerpPaletteColor(colors, d.smoothedPitch, mood)
+      const base = colors[Math.floor(seeded(seed + 41) * colors.length)]
+      const pigment = base
       d.active = { id, style: d.plan.style, pigment, brush: pickBrush(brush, seed),
         points: [{ x:d.x, y:d.y, pressure:0.24, color, nib: { angle: d.heading, radius: 0 } }],
         size: (0.002 + (clamp(intensity, 0, 100) / 100) ** 1.3 * 0.016) *
@@ -234,12 +241,14 @@ export function advanceVocalPainter(
         const direction = interval !== 0 && Math.abs(interval) > 0.8
           ? (interval > 0 ? -1 : 1) * (Math.cos(d.heading) >= 0 ? 1 : -1)
           : (seeded(mark.seed + d.inkCount) > 0.5 ? 1 : -1)
-        d.heading += direction * clamp(0.45 + Math.abs(interval) * 0.12, 0.45, 1.45)
+        const turn = 0.45 + Math.abs(interval) * 0.12
+        d.heading += direction * clamp(turn * (mood ? 0.55 + mood.energy : 1), 0.24, 1.45)
         if (pitchMidi > 0) d.notePitch = pitchMidi
         d.lastTurn = d.elapsed
       } else if (!d.notePitch && pitchMidi > 0) d.notePitch = pitchMidi
       const strength = clamp(vocalLevel, 0, 1)
-      const distance = (0.048 + strength * 0.074) * dt / 1000
+      const stride = mood ? 0.85 + 0.85 * mood.energy : 1
+      const distance = stride * (0.048 + strength * 0.074) * dt / 1000
       let nx = d.x + Math.cos(d.heading) * distance
       let ny = d.y + Math.sin(d.heading) * distance
       // A long sustain is straight until it hits the safe canvas boundary;
@@ -251,8 +260,10 @@ export function advanceVocalPainter(
       const pressure = last.pressure + (0.15 + strength * 0.8 - last.pressure) * Math.min(1, dt / 85)
       const tint = clamp(0.6 * d.smoothedPitch + 0.4 * seeded(mark.seed + 11), 0, 1)
       const width = (0.014 + 0.066 * intensity / 100) * (0.65 + seeded(mark.seed + 3))
-      const nib = nextNib(last.nib, d.heading, pressure, dt, d.phraseDurationMs, width, !!features?.beat)
-      const p = { x:d.x, y:d.y, pressure, nib, color:lerpPaletteColor(colors,tint), pitchNorm:d.smoothedPitch, order:++d.sequence }
+      const weight = mood ? 0.36 + mood.energy * (1.25 - 0.55 * mood.light) : 1
+      const nib = nextNib(last.nib, d.heading, pressure, dt, d.phraseDurationMs, width * weight, !!features?.beat)
+      const pigment = mood && mark.pigment ? mood.tint(parseHexRgb(mark.pigment)) : undefined
+      const p = { x:d.x, y:d.y, pressure, nib, pigment, color:lerpPaletteColor(colors, tint, mood), pitchNorm:d.smoothedPitch, order:++d.sequence }
       if (Math.hypot(p.x-last.x,p.y-last.y)>0.0003) {
         mark.points.push(p); occupy(d,p.x,p.y)
         result.segments.push({mark,index:mark.points.length-1})
@@ -263,7 +274,7 @@ export function advanceVocalPainter(
   // Small pulses are grouped. Strong downbeats have their own space.
   if (features?.beat && (features.drop || d.beats % 3 === 1 || features.bass > 0.7) &&
       d.elapsed - d.lastAccent > (features.drop ? 150 : 420)) {
-    addAccent(d, features, colors, intensity, result)
+    addAccent(d, features, colors, intensity, result, mood)
     d.lastAccent = d.elapsed
   }
   const first = result.segments[0]
