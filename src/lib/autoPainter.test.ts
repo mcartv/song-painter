@@ -148,13 +148,13 @@ describe('Vocals + rhythm in dense mixes', () => {
     expect(d.inkCount).toBeGreaterThan(1750)
   })
 
-  it('preserves a held note across short pitch gaps and stops in silence', () => {
+  it('turns on a beat during a pitch gap and stops in silence', () => {
     const { d, step } = player()
     for (let i = 0; i < 20; i++) step(0.7, 0.6)
     const heading = d.heading
     step(0.7, 0, true)
     step(0.7, 0.6)
-    expect(d.heading).toBe(heading)
+    expect(d.heading).not.toBe(heading)
     expect(d.marks).toHaveLength(1)
     for (let i = 0; i < 10; i++) expect(step(0).segments).toHaveLength(0)
     expect(d.active).toBeNull()

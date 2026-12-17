@@ -25,7 +25,6 @@ export interface PaintPoint {
   order?: number
   form?: Form
   gesture?: Gesture
-  pulse?: number
   nib?: Nib
   pigment?: string
 }
@@ -53,9 +52,9 @@ export interface PaintDirector {
   marks: PaintMark[]
   active: PaintMark | null
   elapsed: number
-  pulseStart: number
-  pulseHeight: number
-  pulseSide: number
+  lastHit: number
+  hitInterval: number
+  lastJump: number
   backingMs: number
   voiceTime: number
   quietTime: number
@@ -146,7 +145,7 @@ export function lerpPaletteColor(colors: string[], t: number, mood?: SongMood): 
 export function createPaintDirector(seed = 1, style: Composition = 'organic'): PaintDirector {
   return {
     motif: 0, mood: new SongMood(), growing: [], plan: new CompositionPlan(seed, style), beats: 0,
-    marks: [], active: null, elapsed: 0, pulseStart: -Infinity, pulseHeight: 0, pulseSide: 0, backingMs: 0, voiceTime: 0, quietTime: 0,
+    marks: [], active: null, elapsed: 0, lastHit: -Infinity, hitInterval: 0, lastJump: -Infinity, backingMs: 0, voiceTime: 0, quietTime: 0,
     phraseDurationMs: 0, smoothedPitch: 0.5, x: 0.5, y: 0.5,
     heading: 0, nextId: 1, inkCount: 0, sequence: 0, seed, occupancy: new Uint16Array(144),
     notePitch: 0, lastTurn: -Infinity, lastAccent: -Infinity, phraseCount: 0,
@@ -169,6 +168,38 @@ function occupy(d: PaintDirector, x: number, y: number) {
     const i = cell(px, y)
     if (d.occupancy[i] < 65535) d.occupancy[i]++
   }
+}
+
+// A beat changes the ongoing path. Seed choices by attack number, not
+// animation frame, so the same events give the same turns on replay.
+function beatMove(d: PaintDirector, f: MusicFrame) {
+  const gap = d.elapsed - d.lastHit
+  const changed = d.hitInterval > 0 && Math.abs(gap - d.hitInterval) > Math.max(70, d.hitInterval * 0.33)
+  d.hitInterval = gap < 1600 ? gap : 0
+  d.lastHit = d.elapsed
+  const key = d.seed + d.beats * 97
+  const power = clamp(f.hitStrength ?? f.bass, 0, 1)
+  const angle = 0.38 + 0.82 * seeded(key + 1) + 0.58 * power + (changed ? 0.41 : 0)
+  const turn = (seeded(key + 2) < 0.5 ? -1 : 1) * angle
+  const jump = d.active && d.phraseDurationMs >= (changed || f.drop ? 280 : 2000) && d.elapsed - d.lastJump >= 1050 &&
+    (f.drop || seeded(key + 3) < (changed ? 0.58 : 0.06 + power * 0.1))
+  if (!jump) return { turn }
+
+  // Prefer open space, staying away from the previous tip. Lift the pen
+  // before starting the new mark so the relocation leaves no connecting line.
+  let best = Infinity
+  let origin
+  for (let i = 0; i < 16; i++) {
+    const x = 0.14 + seeded(key + 10 + i * 2) * 0.72
+    const y = 0.14 + seeded(key + 11 + i * 2) * 0.72
+    if (Math.hypot(x - d.x, y - d.y) < 0.24) continue
+    const score = d.occupancy[cell(x, y)]
+    if (score < best) {
+      best = score
+      origin = { x, y, heading: Math.atan2(0.5 - y, 0.5 - x) + (seeded(key + 4) - 0.5) * 1.9 }
+    }
+  }
+  return { turn, origin }
 }
 
 function addAccent(d: PaintDirector, f: MusicFrame, colors: string[], intensity: number, result: StrokeUpdate, mood?: SongMood) {
@@ -225,11 +256,10 @@ export function advanceVocalPainter(
   if (backing && features) {
     vocalLevel = Math.max(threshold, features.music * 0.78)
     pitchMidi = 0
-    // Ignore brief pitch dropouts. Longer instrumental phrases turn on
-    // beats and lift on a later downbeat, even in a continuous mix.
-    features = { ...features, syllable: d.backingMs >= 150 && features.beat }
+    // Only use beat-derived syllables without dedicated rhythm routing.
+    features = { ...features, syllable: !rhythm && d.backingMs >= 150 && features.beat }
     // Lift between hits, never through the middle of a rapid drum fill.
-    if (d.active && d.backingMs >= 220 && !hit && d.elapsed - d.pulseStart > 185 &&
+    if (d.active && d.backingMs >= 220 && !hit && d.elapsed - d.lastHit > 185 &&
       d.phraseDurationMs >= 2800) {
       d.active = null
       d.voiceTime = 0
@@ -250,6 +280,12 @@ export function advanceVocalPainter(
     }
   } else {
     d.voiceTime += dt; d.quietTime = 0
+    const move = hit && features ? beatMove(d, features) : undefined
+    if (move?.origin) {
+      d.lastJump = d.elapsed
+      d.active = null
+      result.finished = true
+    }
     if (!d.active && (d.voiceTime >= 55 || hit)) {
       d.phraseCount++
       // Sample musical landmarks at the first four phrase attacks. Use
@@ -259,9 +295,9 @@ export function advanceVocalPainter(
           128 * Math.round(Math.sqrt(features.brightness) * 8)
         d.motif = (d.motif * 31 + key) >>> 0
       }
-      Object.assign(d, gestural
+      Object.assign(d, move?.origin ?? (gestural
         ? beginGesture(d.seed ^ d.motif, d.phraseCount, d.smoothedPitch, intentFor(mood))
-        : d.plan.anchor(d.smoothedPitch, d.phraseCount, d.occupancy))
+        : d.plan.anchor(d.smoothedPitch, d.phraseCount, d.occupancy)))
       const id = d.nextId++, seed = d.seed + id * 17.37
       const color = lerpPaletteColor(colors, d.smoothedPitch, mood)
       const base = colors[Math.floor(seeded(seed + 41) * colors.length)]
@@ -271,7 +307,6 @@ export function advanceVocalPainter(
         size: (0.002 + (clamp(intensity, 0, 100) / 100) ** 1.3 * 0.016) *
           (0.22 + seeded(seed + 2) ** 2 * 0.92),
         color, opacity: (0.31 + seeded(seed) * 0.28) / Math.sqrt(1 + d.phraseCount / 40), seed }
-      d.pulseStart = -Infinity
       d.marks.push(d.active)
       d.phraseDurationMs = 0; d.notePitch = pitchMidi; d.lastTurn = d.elapsed
       result.started = true
@@ -285,8 +320,12 @@ export function advanceVocalPainter(
         last.gesture.intent !== intent || last.gesture.passage !== d.plan.passage
         ? gesturePlan(intent, d.plan.passage, mark.seed, progress, d.phraseCount) : last.gesture
       const interval = pitchMidi > 0 && d.notePitch > 0 ? pitchMidi - d.notePitch : 0
-      // Only rotate on a note/syllable event, not continuous drift or vibrato.
-      if (d.elapsed - d.lastTurn > 95 && (features?.syllable || Math.abs(interval) > 1.8)) {
+      // Apply just one turn when a syllable and a beat coincide.
+      if (move && !result.started) {
+        d.heading += move.turn
+        if (pitchMidi > 0) d.notePitch = pitchMidi
+        d.lastTurn = d.elapsed
+      } else if (d.elapsed - d.lastTurn > 95 && (features?.syllable || Math.abs(interval) > 1.8)) {
         const direction = interval !== 0 && Math.abs(interval) > 0.8
           ? (interval > 0 ? -1 : 1) * (Math.cos(d.heading) >= 0 ? 1 : -1)
           : (seeded(mark.seed + d.inkCount) > 0.5 ? 1 : -1)
@@ -297,18 +336,8 @@ export function advanceVocalPainter(
       } else if (!d.notePitch && pitchMidi > 0) d.notePitch = pitchMidi
       const strength = clamp(vocalLevel, 0, 1)
       const stride = gestural ? gesture.travel : mood ? 0.85 + 0.85 * mood.energy : 1
-      // Keep the melodic path separate from the transient. A beat displaces
-      // the visible brush, then releases it back onto the sustained note.
-      if (hit && features) {
-        d.pulseStart = d.elapsed
-        const height = features.drop ? 0.098 : 0.028 + 0.048 * (features.hitStrength ?? features.bass)
-        d.pulseHeight = d.y < 0.06 + height + 0.025 ? height : -height
-        // Give steep strokes some lateral travel so the return remains visible.
-        d.pulseSide = Math.sin(d.heading) * height * (d.x > 0.85 ? -0.6 : 0.6)
-      }
-      const age = d.elapsed - d.pulseStart
-      const pulse = age < 32 ? 0.78 + 0.22 * age / 32 : Math.max(0, (123 - age) / 91)
-      const distance = (1 + 0.85 * pulse) * stride * (0.048 + strength * 0.074) * dt / 1000
+      const boost = 1 + 0.95 * Math.max(0, 1 - (d.elapsed - d.lastHit) / 145)
+      const distance = boost * stride * (0.048 + strength * 0.074) * dt / 1000
       let nx = d.x + Math.cos(d.heading) * distance
       let ny = d.y + Math.sin(d.heading) * distance
       // A long sustain is straight until it hits the safe canvas boundary;
@@ -320,12 +349,9 @@ export function advanceVocalPainter(
       const tint = clamp(0.6 * d.smoothedPitch + 0.4 * seeded(mark.seed + 11), 0, 1)
       const width = (0.014 + 0.066 * intensity / 100) * (0.65 + seeded(mark.seed + 3))
       const weight = gestural ? gesture.width * 0.48 : mood ? 0.36 + mood.energy * (1.25 - 0.55 * mood.light) : 1
-      const x = clamp(d.x + pulse * d.pulseSide, 0.06, 0.94)
-      const y = clamp(d.y + pulse * d.pulseHeight, 0.06, 0.94)
-      const tangent = pulse || last.pulse ? Math.atan2(y - last.y, x - last.x) : d.heading
-      const nib = nextNib(last.nib, tangent, pressure, dt, d.phraseDurationMs, width * weight, !!features?.beat)
+      const nib = nextNib(last.nib, d.heading, pressure, dt, d.phraseDurationMs, width * weight, !!features?.beat)
       const pigment = mood && mark.pigment ? mood.tint(parseHexRgb(mark.pigment)) : undefined
-      const p = { x, y, pulse, pressure, nib, gesture, pigment, color:lerpPaletteColor(colors, tint, mood), pitchNorm:d.smoothedPitch, order:++d.sequence }
+      const p = { x: d.x, y: d.y, pressure, nib, gesture, pigment, color:lerpPaletteColor(colors, tint, mood), pitchNorm:d.smoothedPitch, order:++d.sequence }
       if (Math.hypot(p.x-last.x,p.y-last.y)>0.0003) {
         mark.points.push(p); occupy(d,p.x,p.y)
         result.segments.push({mark,index:mark.points.length-1})

@@ -46,22 +46,26 @@ display, React and export time. It is not a browser frame-rate guarantee.
 This comparison uses simulated beats and audio levels with no detected pitch,
 Gesture, Paintbrush, Follow mood, no mirror and 65% intensity. The earlier
 logic counted small beat accents as strokes. Ensemble now follows audible
-music when vocal confidence falls. After 150 ms of backing, beats can turn
-the brush. A later beat can start another phrase after 2.8 seconds, with
-a 4.8-second limit during continuous backing. Gesture folds backing accents
-into the brush instead of scattering dots. Silence stops the brush.
-Use Vocals for strict vocal gating. Dense instrumental sounds can still be
-mistaken for vocals, and the fallback cannot separate stems.
+music when vocal confidence falls. During a long backing passage the brush can
+lift between beats after 2.8 seconds. Gesture uses turns instead of scattered
+beat accents. Silence stops the brush. Use Vocals for strict vocal gating.
+The fallback cannot separate stems.
 
 ## Beat movement
 
-![Seven simulated hits over a held pitch, cropped from the canvas](rhythm.gif)
+![Simulated hits and a drop over a held pitch](rhythm.gif)
 
-In Vocals + rhythm and Music, each detected attack briefly lifts the pen and
-returns it to its melodic path over about 123 ms. Drops get a larger movement.
-At the top edge the pulse turns inward. Vocals alone retains straight sustains.
-Quick attacks can retrigger after 90 ms, with stricter spectral filtering for
-close hits. Sustained bass does not repeatedly trigger the effect. Background
-tabs, slow frames and overlapping sounds may hide or add transients.
-The silent example uses seven simulated beat events. The analyzer test uses
-a held tone and seven bass attacks including three spaced 133 ms apart.
+In Vocals + rhythm and Music, each detected beat can change the pen's heading.
+The next samples keep that direction until the next musical event or edge.
+Beat spacing, strength and a seeded random choice control the turn. A drop
+or a change in spacing can also start a fresh mark in a less occupied area.
+The brush lifts before moving. Its next mark grows from a single point.
+Jumps are spaced at least 1.05 seconds apart to keep quick fills together.
+On a steady beat a mark needs two seconds before an ordinary hit can move it.
+Vocals alone preserves straight sustained notes and syllable turns.
+
+The silent preview uses synthetic events. The analyzer test uses a held tone
+and seven bass attacks including three spaced 133 ms apart. Close attacks
+can retrigger after 90 ms. Dense mixes and skipped frames can hide hits or
+create false triggers. The stored points replay exactly, but live analysis
+can vary between runs.

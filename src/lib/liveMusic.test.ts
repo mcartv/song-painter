@@ -103,40 +103,53 @@ describe('syncopated brush movement', () => {
     const d = createPaintDirector(14, 'gesture')
     const hits = [12, 24, 36, 40, 44, 56, 60]
     const detected: number[] = []
-    const offsets: number[] = []
     for (let i = 0; i < 72; i++) {
       set(440, 0.35, hits.includes(i) ? 0.7 : 0)
       const f = live.read(i / 30)
-      if (f.beat) detected.push(i)
-      advanceVocalPainter(d, 1000 / 30, f.vocal, 'paint', ['#ff8833'], 65, 70,
+      const old = d.active
+      const heading = d.heading
+      const update = advanceVocalPainter(d, 1000 / 30, f.vocal, 'paint', ['#ff8833'], 65, 70,
         f.pitch, f, 0.2, true, true)
-      offsets.push((d.active?.points.at(-1)?.y ?? d.y) - d.y)
+      if (f.beat) {
+        detected.push(i)
+        expect(d.heading).not.toBe(heading)
+        expect(update.segments).toHaveLength(1)
+        if ([36, 40, 44].includes(i)) expect(d.active).toBe(old)
+      }
     }
     expect(detected).toEqual(hits)
-    expect(d.marks).toHaveLength(1)
-    for (const i of hits) {
-      expect(Math.abs(offsets[i])).toBeGreaterThan(0.02)
-      expect(Math.abs(offsets[i+1])).toBeGreaterThan(Math.abs(offsets[i]))
-      expect(Math.abs(offsets[i+3])).toBeLessThan(Math.abs(offsets[i]) / 2)
-    }
-    expect(offsets.at(-1)).toBe(0)
   })
 
-  it('moves farther on a drop and returns to the unaltered melodic heading', () => {
-    const displacement = (drop: boolean) => {
-      const d = createPaintDirector(123, 'gesture')
-      const step = (beat: boolean) => advanceVocalPainter(d, 34, 0.7, 'paint', ['#ffaa11'],
-        65, 70, 63, { music: 0.8, vocal: 0.7, beat, drop: beat && drop, pitch: 63,
-          confidence: 1, syllable: false, bass: 0.4, brightness: 0.2 }, 0, false, true)
-      for (let i = 0; i < 8; i++) step(false)
-      const heading = d.heading
-      step(true)
-      const delta = Math.abs(d.active!.points.at(-1)!.y - d.y)
-      for (let i = 0; i < 5; i++) step(false)
-      expect(d.heading).toBe(heading)
-      expect(d.active!.points.at(-1)!.y).toBe(d.y)
-      return delta
-    }
-    expect(displacement(true)).toBeGreaterThan(displacement(false))
+  function run(seed: number, drop: boolean) {
+    const d = createPaintDirector(seed, 'gesture')
+    const step = (beat: boolean) => advanceVocalPainter(d, 34, 0.7, 'paint', ['#ffaa11'],
+      65, 70, 63, { music: 0.8, vocal: 0.7, beat, drop: beat && drop, pitch: 63,
+        confidence: 1, syllable: false, bass: 0.4, brightness: 0.2 }, 0, false, true)
+    for (let i = 0; i < 14; i++) step(false)
+    const old = d.active!
+    const before = d.heading
+    const hit = step(true)
+    const after = d.heading
+    for (let i = 0; i < 6; i++) step(false)
+    return { d, old, before, hit, after }
+  }
+
+  it('holds the new direction and varies the turn reproducibly', () => {
+    const { d, old, before, after } = run(123, false)
+    expect(d.active).toBe(old)
+    expect(after).not.toBe(before)
+    expect(d.heading).toBe(after)
+    expect(run(123, false).after).toBe(after)
+    const other = run(456, false)
+    expect(other.after - other.before).not.toBe(after - before)
+  })
+
+  it('lifts on a drop without connecting the old tip to the new origin', () => {
+    const { d, old, hit } = run(123, true)
+    expect(hit.finished && hit.started).toBe(true)
+    expect(hit.segments).toEqual([{ mark: d.active, index: 1 }])
+    const from = old.points.at(-1)!
+    const to = d.active!.points[0]
+    expect(Math.hypot(to.x - from.x, to.y - from.y)).toBeGreaterThanOrEqual(0.24)
   })
 })
