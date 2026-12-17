@@ -126,3 +126,44 @@ describe('renderMirroredArtwork', () => {
   })
 })
 
+
+describe('Vocals + rhythm in dense mixes', () => {
+  function player(ensemble = true) {
+    const d = createPaintDirector(1234, 'gesture')
+    const step = (music: number, vocal = 0, beat = false) => advanceVocalPainter(
+      d, 1000 / 30, vocal, 'paint', PALETTE, 65, 70, vocal ? 63 : 0,
+      { music, vocal, pitch: vocal ? 63 : 0, confidence: vocal ? 1 : 0,
+        beat, drop: false, syllable: false, bass: 0.5, brightness: 0.04 },
+      0.2, true, ensemble)
+    return { d, step }
+  }
+
+  it('paints sustained beat-driven phrases through a minute without detectable pitch', () => {
+    const { d, step } = player()
+    for (let i = 0; i < 1860; i++) step(0.65, 0, i % 11 === 0)
+    expect(d.phraseCount).toBeGreaterThan(10)
+    expect(d.marks.every(mark => mark.pigment)).toBe(true)
+    expect(d.marks[0].points.length).toBeGreaterThan(60)
+    expect(d.marks[0].points[1].nib?.angle).not.toBe(d.marks[0].points[20].nib?.angle)
+    expect(d.inkCount).toBeGreaterThan(1750)
+  })
+
+  it('preserves a held note across short pitch gaps and stops in silence', () => {
+    const { d, step } = player()
+    for (let i = 0; i < 20; i++) step(0.7, 0.6)
+    const heading = d.heading
+    step(0.7, 0, true)
+    step(0.7, 0.6)
+    expect(d.heading).toBe(heading)
+    expect(d.marks).toHaveLength(1)
+    for (let i = 0; i < 10; i++) expect(step(0).segments).toHaveLength(0)
+    expect(d.active).toBeNull()
+    expect(d.backingMs).toBe(0)
+  })
+
+  it('keeps vocals-only silent over instrumental audio', () => {
+    const { d, step } = player(false)
+    for (let i = 0; i < 90; i++) step(0.8)
+    expect(d.marks).toHaveLength(0)
+  })
+})

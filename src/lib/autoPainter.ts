@@ -52,6 +52,7 @@ export interface PaintDirector {
   marks: PaintMark[]
   active: PaintMark | null
   elapsed: number
+  backingMs: number
   voiceTime: number
   quietTime: number
   x: number
@@ -141,7 +142,7 @@ export function lerpPaletteColor(colors: string[], t: number, mood?: SongMood): 
 export function createPaintDirector(seed = 1, style: Composition = 'organic'): PaintDirector {
   return {
     motif: 0, mood: new SongMood(), growing: [], plan: new CompositionPlan(seed, style), beats: 0,
-    marks: [], active: null, elapsed: 0, voiceTime: 0, quietTime: 0,
+    marks: [], active: null, elapsed: 0, backingMs: 0, voiceTime: 0, quietTime: 0,
     phraseDurationMs: 0, smoothedPitch: 0.5, x: 0.5, y: 0.5,
     heading: 0, nextId: 1, inkCount: 0, sequence: 0, seed, occupancy: new Uint16Array(144),
     notePitch: 0, lastTurn: -Infinity, lastAccent: -Infinity, phraseCount: 0,
@@ -199,7 +200,7 @@ function addAccent(d: PaintDirector, f: MusicFrame, colors: string[], intensity:
 export function advanceVocalPainter(
   director: PaintDirector, dtMs: number, vocalLevel: number, brush: AutoBrush,
   colors: string[], intensity: number, sensitivity: number, pitchMidi = 0,
-  features?: MusicFrame, progress = 0, followMood = false,
+  features?: MusicFrame, progress = 0, followMood = false, ensemble = false,
 ): StrokeUpdate {
   const d = director
   const result: StrokeUpdate = { growth: [], segments: [], started: false, finished: false }
@@ -209,12 +210,32 @@ export function advanceVocalPainter(
   if (features) d.mood.listen(features, dt)
   d.elapsed += dt
   d.plan.listen(dt, d.elapsed, features?.music ?? vocalLevel, progress, !!features?.drop)
+  const gestural = d.plan.style === 'gesture'
+  const threshold = 0.085 + (100 - clamp(sensitivity, 0, 100)) * 0.0025
+  // Pitch confidence can vanish in dense mixes. Keep following the audible
+  // backing in ensemble mode, without treating drum hits as sung notes.
+  const backing = ensemble && features && vocalLevel < threshold * (d.active ? 0.65 : 1)
+    && features.music >= Math.max(0.07, threshold * (d.backingMs ? 0.65 : 1))
+  d.backingMs = backing ? d.backingMs + dt : 0
+  if (backing && features) {
+    vocalLevel = Math.max(threshold, features.music * 0.78)
+    pitchMidi = 0
+    // Ignore brief pitch dropouts. Longer instrumental phrases turn on
+    // beats and lift on a later downbeat, even in a continuous mix.
+    features = { ...features, syllable: d.backingMs >= 150 && features.beat }
+    if (d.active && d.backingMs >= 220 &&
+      ((features.beat && d.phraseDurationMs >= 2800) || d.phraseDurationMs >= 4800)) {
+      d.active = null
+      d.voiceTime = 0
+      d.phraseDurationMs = 0
+      d.notePitch = 0
+      result.finished = true
+    }
+  }
   if (pitchMidi > 0 && Number.isFinite(pitchMidi)) {
     const norm = clamp((pitchMidi - 45) / 36, 0, 1)
     d.smoothedPitch += (norm - d.smoothedPitch) * (1 - Math.exp(-dt / 65))
   }
-  const gestural = d.plan.style === 'gesture'
-  const threshold = 0.085 + (100 - clamp(sensitivity, 0, 100)) * 0.0025
   const activeVoice = Number.isFinite(vocalLevel) && vocalLevel >= threshold * (d.active ? 0.65 : 1)
   if (!activeVoice) {
     d.voiceTime = 0; d.quietTime += dt
@@ -292,7 +313,7 @@ export function advanceVocalPainter(
   }
   if (features?.beat) d.beats++
   // Small pulses are grouped. Strong downbeats have their own space.
-  if (features?.beat && (features.drop || d.beats % 3 === 1 || features.bass > 0.7) &&
+  if (!(gestural && backing) && features?.beat && (features.drop || d.beats % 3 === 1 || features.bass > 0.7) &&
       d.elapsed - d.lastAccent > (features.drop ? 150 : 420)) {
     addAccent(d, features, colors, intensity, result, mood)
     d.lastAccent = d.elapsed

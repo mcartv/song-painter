@@ -152,6 +152,7 @@ export default function PaintingCanvas({
             analysisRef.current = null
             // Lift the pen after a dropped/background frame, don't invent missed music.
             directorRef.current.active = null
+            directorRef.current.backingMs = 0
             directorRef.current.voiceTime = 0
             directorRef.current.phraseDurationMs = 0
             directorRef.current.notePitch = 0
@@ -165,7 +166,8 @@ export default function PaintingCanvas({
           const update = advanceVocalPainter(directorRef.current,
             delta > 0.25 || delta < 0 ? 34 : delta * 1000, level, config.brush,
             palettes[config.palette].colors, config.intensity, config.sensitivity, pitch, event,
-            Number.isFinite(audio.duration) && audio.duration > 0 ? t / audio.duration : 0, config.followMood)
+            Number.isFinite(audio.duration) && audio.duration > 0 ? t / audio.duration : 0, config.followMood,
+            config.sourceMode === 'ensemble')
           for (const segment of update.segments) {
             drawMirroredSegment(ctx, segment.mark, segment.index, width, height, config.mirror)
           }

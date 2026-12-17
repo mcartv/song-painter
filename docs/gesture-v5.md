@@ -38,3 +38,17 @@ radial mirroring and PNG export. A separate Node canvas run at 900 by 450 with
 percentile for advancing and submitting drawing commands, including rests.
 The live and replay PNGs were identical. This one run excludes audio analysis,
 display, React and export time. It is not a browser frame-rate guarantee.
+
+## Instrumental passages in Vocals + rhythm
+
+![Same 62 seconds with accent-only behavior above and accompaniment strokes below](ensemble-v5.jpg)
+
+This comparison uses simulated beats and audio levels with no detected pitch,
+Gesture, Paintbrush, Follow mood, no mirror and 65% intensity. The earlier
+logic counted small beat accents as strokes. Ensemble now follows audible
+music when vocal confidence falls. After 150 ms of backing, beats can turn
+the brush. A later beat can start another phrase after 2.8 seconds, with
+a 4.8-second limit during continuous backing. Gesture folds backing accents
+into the brush instead of scattering dots. Silence stops the brush.
+Use Vocals for strict vocal gating. Dense instrumental sounds can still be
+mistaken for vocals, and the fallback cannot separate stems.
