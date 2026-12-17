@@ -82,7 +82,7 @@ describe('advanceVocalPainter', () => {
 })
 
 describe('renderMirroredArtwork', () => {
-  it('renders cleanly across all 6 mirror modes without aspect distortion', () => {
+  it('renders cleanly across all 7 mirror modes without aspect distortion', () => {
     const director = createPaintDirector()
     for (let step = 0; step < 25; step++) {
       advanceVocalPainter(director, 20, 0.75, 'paint', PALETTE, 70, 75, 66)
@@ -90,6 +90,7 @@ describe('renderMirroredArtwork', () => {
 
     const expectedPasses: Record<MirrorMode, number> = {
       none: 0,
+      echo: 1,
       vertical: 1,
       horizontal: 1,
       quad: 3,
@@ -118,10 +119,51 @@ describe('renderMirroredArtwork', () => {
 
       // Verify no aspect-distorting 0.5 scaling is ever used.
       for (const [sx, sy] of scaleMock.mock.calls) {
-        expect(Math.abs(sx)).toBe(1)
-        expect(Math.abs(sy)).toBe(1)
+        expect(Math.abs(sx)).toBe(mode === 'echo' ? 0.88 : 1)
+        expect(Math.abs(sy)).toBe(Math.abs(sx))
       }
     }
   })
 })
 
+
+describe('Vocals + rhythm in dense mixes', () => {
+  function player(ensemble = true) {
+    const d = createPaintDirector(1234, 'gesture')
+    const step = (music: number, vocal = 0, beat = false) => advanceVocalPainter(
+      d, 1000 / 30, vocal, 'paint', PALETTE, 65, 70, vocal ? 63 : 0,
+      { music, vocal, pitch: vocal ? 63 : 0, confidence: vocal ? 1 : 0,
+        beat, drop: false, syllable: false, bass: 0.5, brightness: 0.04 },
+      0.2, true, ensemble)
+    return { d, step }
+  }
+
+  it('paints sustained beat-driven phrases through a minute without detectable pitch', () => {
+    const { d, step } = player()
+    for (let i = 0; i < 1860; i++) step(0.65, 0, i % 11 === 0)
+    expect(d.phraseCount).toBeGreaterThan(10)
+    expect(d.marks.every(mark => mark.pigment)).toBe(true)
+    expect(d.marks[0].points.length).toBeGreaterThan(60)
+    expect(d.marks[0].points[1].nib?.angle).not.toBe(d.marks[0].points[20].nib?.angle)
+    expect(d.inkCount).toBeGreaterThan(1750)
+  })
+
+  it('turns on a beat during a pitch gap and stops in silence', () => {
+    const { d, step } = player()
+    for (let i = 0; i < 20; i++) step(0.7, 0.6)
+    const heading = d.heading
+    step(0.7, 0, true)
+    step(0.7, 0.6)
+    expect(d.heading).not.toBe(heading)
+    expect(d.marks).toHaveLength(1)
+    for (let i = 0; i < 10; i++) expect(step(0).segments).toHaveLength(0)
+    expect(d.active).toBeNull()
+    expect(d.backingMs).toBe(0)
+  })
+
+  it('keeps vocals-only silent over instrumental audio', () => {
+    const { d, step } = player(false)
+    for (let i = 0; i < 90; i++) step(0.8)
+    expect(d.marks).toHaveLength(0)
+  })
+})
