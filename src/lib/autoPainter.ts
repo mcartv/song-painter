@@ -1,3 +1,5 @@
+import { beginGesture, drawGesture, gesturePlan, intentFor } from './gesture'
+import type { Gesture } from './gesture'
 import { SongMood } from './songMood'
 import { drawOrganicStrip, nextNib } from './organicStroke'
 import type { Nib } from './organicStroke'
@@ -22,6 +24,7 @@ export interface PaintPoint {
   pitchNorm?: number
   order?: number
   form?: Form
+  gesture?: Gesture
   nib?: Nib
   pigment?: string
 }
@@ -39,6 +42,7 @@ export interface PaintMark {
 }
 
 export interface PaintDirector {
+  motif: number
   mood: SongMood
   growing: Form[]
   plan: CompositionPlan
@@ -136,7 +140,7 @@ export function lerpPaletteColor(colors: string[], t: number, mood?: SongMood): 
 
 export function createPaintDirector(seed = 1, style: Composition = 'organic'): PaintDirector {
   return {
-    mood: new SongMood(), growing: [], plan: new CompositionPlan(seed, style), beats: 0,
+    motif: 0, mood: new SongMood(), growing: [], plan: new CompositionPlan(seed, style), beats: 0,
     marks: [], active: null, elapsed: 0, voiceTime: 0, quietTime: 0,
     phraseDurationMs: 0, smoothedPitch: 0.5, x: 0.5, y: 0.5,
     heading: 0, nextId: 1, inkCount: 0, sequence: 0, seed, occupancy: new Uint16Array(144),
@@ -167,9 +171,11 @@ function addAccent(d: PaintDirector, f: MusicFrame, colors: string[], intensity:
   const seed = d.seed + id * 17.37
   const angle = d.heading + (f.drop ? 0.7 : Math.PI / 2)
   const anchor = d.plan.anchor(d.smoothedPitch, d.beats, d.occupancy)
-  const cx = d.active ? d.x : anchor.x
-  const cy = d.active ? d.y : anchor.y
-  const radius = (f.drop ? (mood ? 0.03 : 0.065) : 0.005 + f.bass * 0.013) * (0.6 + intensity / 220)
+  const nearPen = d.active || (d.plan.style === 'gesture' && d.phraseCount > 0)
+  const cx = nearPen ? d.x : anchor.x
+  const cy = nearPen ? d.y : anchor.y
+  const spread = f.drop ? (mood ? 0.03 : 0.065) : 0.005 + f.bass * 0.013
+  const radius = (d.plan.style === 'gesture' ? 0.34 : 1) * spread * (0.6 + intensity / 220)
   const count = f.drop ? 3 : 1
   for (let i = 0; i < count; i++) {
     const a = angle + (i - (count - 1) / 2) * 0.48
@@ -207,6 +213,7 @@ export function advanceVocalPainter(
     const norm = clamp((pitchMidi - 45) / 36, 0, 1)
     d.smoothedPitch += (norm - d.smoothedPitch) * (1 - Math.exp(-dt / 65))
   }
+  const gestural = d.plan.style === 'gesture'
   const threshold = 0.085 + (100 - clamp(sensitivity, 0, 100)) * 0.0025
   const activeVoice = Number.isFinite(vocalLevel) && vocalLevel >= threshold * (d.active ? 0.65 : 1)
   if (!activeVoice) {
@@ -218,7 +225,16 @@ export function advanceVocalPainter(
     d.voiceTime += dt; d.quietTime = 0
     if (!d.active && d.voiceTime >= 55) {
       d.phraseCount++
-      Object.assign(d, d.plan.anchor(d.smoothedPitch, d.phraseCount, d.occupancy))
+      // Sample musical landmarks at the first four phrase attacks. Use
+      // quantized features so the focal layout also reflects the recording.
+      if (features && d.phraseCount <= 4) {
+        const key = Math.round(d.smoothedPitch * 12) + 16 * Math.round(features.bass * 6) +
+          128 * Math.round(Math.sqrt(features.brightness) * 8)
+        d.motif = (d.motif * 31 + key) >>> 0
+      }
+      Object.assign(d, gestural
+        ? beginGesture(d.seed ^ d.motif, d.phraseCount, d.smoothedPitch, intentFor(mood))
+        : d.plan.anchor(d.smoothedPitch, d.phraseCount, d.occupancy))
       const id = d.nextId++, seed = d.seed + id * 17.37
       const color = lerpPaletteColor(colors, d.smoothedPitch, mood)
       const base = colors[Math.floor(seeded(seed + 41) * colors.length)]
@@ -235,6 +251,11 @@ export function advanceVocalPainter(
     const mark = d.active
     if (mark) {
       d.phraseDurationMs += dt
+      const last = mark.points[mark.points.length - 1]
+      const intent = intentFor(mood)
+      const gesture = !last.gesture || features?.syllable || features?.drop ||
+        last.gesture.intent !== intent || last.gesture.passage !== d.plan.passage
+        ? gesturePlan(intent, d.plan.passage, mark.seed, progress, d.phraseCount) : last.gesture
       const interval = pitchMidi > 0 && d.notePitch > 0 ? pitchMidi - d.notePitch : 0
       // Only rotate on a note/syllable event, not continuous drift or vibrato.
       if (d.elapsed - d.lastTurn > 95 && (features?.syllable || Math.abs(interval) > 1.8)) {
@@ -242,12 +263,12 @@ export function advanceVocalPainter(
           ? (interval > 0 ? -1 : 1) * (Math.cos(d.heading) >= 0 ? 1 : -1)
           : (seeded(mark.seed + d.inkCount) > 0.5 ? 1 : -1)
         const turn = 0.45 + Math.abs(interval) * 0.12
-        d.heading += direction * clamp(turn * (mood ? 0.55 + mood.energy : 1), 0.24, 1.45)
+        d.heading += direction * clamp(turn * (gestural ? gesture.turn : mood ? 0.55 + mood.energy : 1), gestural ? 0.12 : 0.24, 1.45)
         if (pitchMidi > 0) d.notePitch = pitchMidi
         d.lastTurn = d.elapsed
       } else if (!d.notePitch && pitchMidi > 0) d.notePitch = pitchMidi
       const strength = clamp(vocalLevel, 0, 1)
-      const stride = mood ? 0.85 + 0.85 * mood.energy : 1
+      const stride = gestural ? gesture.travel : mood ? 0.85 + 0.85 * mood.energy : 1
       const distance = stride * (0.048 + strength * 0.074) * dt / 1000
       let nx = d.x + Math.cos(d.heading) * distance
       let ny = d.y + Math.sin(d.heading) * distance
@@ -256,14 +277,13 @@ export function advanceVocalPainter(
       if (nx < 0.06 || nx > 0.94) { d.heading = Math.PI - d.heading; nx = d.x + Math.cos(d.heading) * distance }
       if (ny < 0.06 || ny > 0.94) { d.heading = -d.heading; ny = d.y + Math.sin(d.heading) * distance }
       d.x = clamp(nx, 0.06, 0.94); d.y = clamp(ny, 0.06, 0.94)
-      const last = mark.points[mark.points.length - 1]
       const pressure = last.pressure + (0.15 + strength * 0.8 - last.pressure) * Math.min(1, dt / 85)
       const tint = clamp(0.6 * d.smoothedPitch + 0.4 * seeded(mark.seed + 11), 0, 1)
       const width = (0.014 + 0.066 * intensity / 100) * (0.65 + seeded(mark.seed + 3))
-      const weight = mood ? 0.36 + mood.energy * (1.25 - 0.55 * mood.light) : 1
+      const weight = gestural ? gesture.width * 0.48 : mood ? 0.36 + mood.energy * (1.25 - 0.55 * mood.light) : 1
       const nib = nextNib(last.nib, d.heading, pressure, dt, d.phraseDurationMs, width * weight, !!features?.beat)
       const pigment = mood && mark.pigment ? mood.tint(parseHexRgb(mark.pigment)) : undefined
-      const p = { x:d.x, y:d.y, pressure, nib, pigment, color:lerpPaletteColor(colors, tint, mood), pitchNorm:d.smoothedPitch, order:++d.sequence }
+      const p = { x:d.x, y:d.y, pressure, nib, gesture, pigment, color:lerpPaletteColor(colors, tint, mood), pitchNorm:d.smoothedPitch, order:++d.sequence }
       if (Math.hypot(p.x-last.x,p.y-last.y)>0.0003) {
         mark.points.push(p); occupy(d,p.x,p.y)
         result.segments.push({mark,index:mark.points.length-1})
@@ -340,6 +360,10 @@ export function drawPaintSegment(
   const from = mark.points[index - 1]
   const to = mark.points[index]
 
+  if (mark.style === 'gesture' && to.gesture) {
+    drawGesture(ctx, mark, index, width, height)
+    return
+  }
   if (mark.style === 'organic') drawOrganicStrip(ctx, mark, from, to, width, height)
 
   const fx = from.x * width

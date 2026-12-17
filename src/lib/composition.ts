@@ -1,6 +1,6 @@
 import type { MusicFrame } from './liveMusic'
 
-export type Composition = 'organic' | 'geometric' | 'expressive'
+export type Composition = 'gesture' | 'organic' | 'geometric' | 'expressive'
 export type Passage = 'opening' | 'verse' | 'rise' | 'refrain' | 'bridge' | 'ending'
 export interface BrushPass {
   from: number
@@ -129,7 +129,7 @@ export function drawFormPass(
   ctx: CanvasRenderingContext2D, w: number, h: number, form: Form, pass: BrushPass,
 ) {
   // Organic pigment is deposited directly by drawPaintSegment.
-  if (form.style === 'organic') return
+  if (form.style === 'organic' || form.style === 'gesture') return
   const {from, to} = pass
   if (to <= from) return
   const {style, seed, color, edge, opacity} = form

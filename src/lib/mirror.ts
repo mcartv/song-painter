@@ -3,6 +3,7 @@ import { drawFormPass } from './composition'
 import { drawArtworkBackground, drawPaintSegment, paintJournal } from './autoPainter'
 
 export type MirrorMode =
+  | 'echo'
   | 'none'
   | 'vertical'
   | 'horizontal'
@@ -34,6 +35,7 @@ function forEachMirrorPass(
   draw: () => void,
 ) {
   switch (mirror) {
+    case 'echo':
     case 'vertical':
       withPass(ctx, null, draw)
       withPass(
@@ -123,6 +125,17 @@ export function drawMirroredSegment(
   height: number,
   mirror: MirrorMode,
 ) {
+  if (mirror === 'echo') {
+    drawPaintSegment(ctx, mark, index, width, height)
+    const phase = mark.seed * 1.79
+    ctx.save()
+    ctx.translate(width * (0.93 + 0.05 * Math.sin(phase)), height * (0.06 + 0.05 * Math.cos(phase)))
+    ctx.scale(-0.88, 0.88)
+    ctx.globalAlpha = 0.51
+    drawPaintSegment(ctx, mark, index, width, height)
+    ctx.restore()
+    return
+  }
   forEachMirrorPass(ctx, width, height, mirror, () => {
     drawPaintSegment(ctx, mark, index, width, height)
   })
@@ -131,7 +144,7 @@ export function drawMirroredSegment(
 export function drawMirroredGrowth(
   ctx: CanvasRenderingContext2D, growth: Growth, width: number, height: number, mirror: MirrorMode,
 ) {
-  if (growth.form.style === 'organic') return
+  if (growth.form.style === 'organic' || growth.form.style === 'gesture') return
   forEachMirrorPass(ctx, width, height, mirror, () => {
     drawFormPass(ctx, width, height, growth.form, growth.pass)
   })

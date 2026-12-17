@@ -36,9 +36,9 @@ export default function PaintingCanvas({
   palette,
   intensity,
 }: PaintingCanvasProps) {
-  const [style, setStyle] = useState<Composition>('organic')
+  const [style, setStyle] = useState<Composition>('gesture')
   const [brush, setBrush] = useState<AutoBrush>('paint')
-  const [mirror, setMirror] = useState<MirrorMode>('vertical')
+  const [mirror, setMirror] = useState<MirrorMode>('echo')
   const [sourceMode, setSourceMode] = useState<'vocal' | 'music' | 'ensemble'>('ensemble')
   const [sensitivity, setSensitivity] = useState(70)
   const [strokeCount, setStrokeCount] = useState(0)
@@ -173,7 +173,7 @@ export default function PaintingCanvas({
             drawMirroredGrowth(ctx, growth, width, height, config.mirror)
           }
           const active = directorRef.current.active !== null ||
-            (config.style !== 'organic' && update.growth.length > 0)
+            (config.style !== 'organic' && config.style !== 'gesture' && update.growth.length > 0)
           if (active !== lastPaintingRef.current) {
             setPainting(active)
             lastPaintingRef.current = active
@@ -255,6 +255,7 @@ export default function PaintingCanvas({
             onChange={event => setStyle(event.target.value as Composition)}
             style={controlStyle}
           >
+            <option value="gesture">Gesture</option>
             <option value="organic">Organic</option>
             <option value="geometric">Geometric</option>
             <option value="expressive">Expressive</option>
@@ -322,6 +323,7 @@ export default function PaintingCanvas({
             style={controlStyle}
           >
             <option value="none">None</option>
+            <option value="echo">Echo</option>
             <option value="vertical">Side by side</option>
             <option value="horizontal">Top / bottom</option>
             <option value="quad">Four quadrants</option>

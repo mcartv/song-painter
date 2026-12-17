@@ -82,7 +82,7 @@ describe('advanceVocalPainter', () => {
 })
 
 describe('renderMirroredArtwork', () => {
-  it('renders cleanly across all 6 mirror modes without aspect distortion', () => {
+  it('renders cleanly across all 7 mirror modes without aspect distortion', () => {
     const director = createPaintDirector()
     for (let step = 0; step < 25; step++) {
       advanceVocalPainter(director, 20, 0.75, 'paint', PALETTE, 70, 75, 66)
@@ -90,6 +90,7 @@ describe('renderMirroredArtwork', () => {
 
     const expectedPasses: Record<MirrorMode, number> = {
       none: 0,
+      echo: 1,
       vertical: 1,
       horizontal: 1,
       quad: 3,
@@ -118,8 +119,8 @@ describe('renderMirroredArtwork', () => {
 
       // Verify no aspect-distorting 0.5 scaling is ever used.
       for (const [sx, sy] of scaleMock.mock.calls) {
-        expect(Math.abs(sx)).toBe(1)
-        expect(Math.abs(sy)).toBe(1)
+        expect(Math.abs(sx)).toBe(mode === 'echo' ? 0.88 : 1)
+        expect(Math.abs(sy)).toBe(Math.abs(sx))
       }
     }
   })
