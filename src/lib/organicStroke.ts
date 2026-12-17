@@ -32,6 +32,7 @@ export function drawOrganicStrip(ctx: CanvasRenderingContext2D, mark: PaintMark,
   }
   const a = edge(from), b = edge(to)
   const alpha = mark.opacity * (mark.brush === 'hair' ? 0.56 : 1)
+  const pigment = to.pigment ?? mark.pigment
   const color = to.color ?? mark.color
   ctx.save()
   function strip(lo: number, hi: number, pigment: string, strength: number) {
@@ -46,11 +47,11 @@ export function drawOrganicStrip(ctx: CanvasRenderingContext2D, mark: PaintMark,
     ctx.fill()
   }
   strip(-1.16, 1.16, color, 0.24)
-  strip(-0.85, 0.78, mark.pigment, 0.65)
+  strip(-0.85, 0.78, pigment, 0.65)
   strip(-0.72, -0.14, '#101225', 0.55)
   strip(0.08, 0.62, color, 0.74)
   ctx.lineWidth = Math.max(0.55, unit * 0.00125)
-  ctx.strokeStyle = mark.pigment
+  ctx.strokeStyle = pigment
   ctx.globalAlpha = alpha * 0.85
   ctx.beginPath()
   for (const offset of [-1.08, -0.92, -0.46, 0.34, 0.73, 1]) {

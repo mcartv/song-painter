@@ -42,6 +42,8 @@ export default function PaintingCanvas({
   const [sourceMode, setSourceMode] = useState<'vocal' | 'music' | 'ensemble'>('ensemble')
   const [sensitivity, setSensitivity] = useState(70)
   const [strokeCount, setStrokeCount] = useState(0)
+  const [followMood, setFollowMood] = useState(true)
+  const [moodLabel, setMoodLabel] = useState('Listening')
   const [painting, setPainting] = useState(false)
 
   const seed = sourceFile ? Array.from(sourceFile.name + sourceFile.size).reduce(
@@ -53,8 +55,8 @@ export default function PaintingCanvas({
   const lastAudioTimeRef = useRef<number | null>(null)
   const lastPaintingRef = useRef(false)
   const sizeRef = useRef({ width: 0, height: 0, dpr: 1 })
-  const configRef = useRef({ brush, sensitivity, palette, intensity, mirror, sourceMode, style })
-  configRef.current = { brush, sensitivity, palette, intensity, mirror, sourceMode, style }
+  const configRef = useRef({ brush, sensitivity, palette, intensity, mirror, sourceMode, style, followMood })
+  configRef.current = { brush, sensitivity, palette, intensity, mirror, sourceMode, style, followMood }
 
   const redrawLayer = useCallback(() => {
     const ctx = contextRef.current
@@ -69,6 +71,7 @@ export default function PaintingCanvas({
     analysisRef.current = null
     lastAudioTimeRef.current = null
     lastPaintingRef.current = false
+    setMoodLabel('Listening')
     setStrokeCount(0)
     setPainting(false)
     redrawLayer()
@@ -162,7 +165,7 @@ export default function PaintingCanvas({
           const update = advanceVocalPainter(directorRef.current,
             delta > 0.25 || delta < 0 ? 34 : delta * 1000, level, config.brush,
             palettes[config.palette].colors, config.intensity, config.sensitivity, pitch, event,
-            Number.isFinite(audio.duration) && audio.duration > 0 ? t / audio.duration : 0)
+            Number.isFinite(audio.duration) && audio.duration > 0 ? t / audio.duration : 0, config.followMood)
           for (const segment of update.segments) {
             drawMirroredSegment(ctx, segment.mark, segment.index, width, height, config.mirror)
           }
@@ -176,6 +179,7 @@ export default function PaintingCanvas({
             lastPaintingRef.current = active
           }
           if (update.started || update.segments.length > 1 || t - lastUi > 0.25) {
+            setMoodLabel(directorRef.current.mood.label)
             setStrokeCount(directorRef.current.marks.length)
             lastUi = t
           }
@@ -236,6 +240,12 @@ export default function PaintingCanvas({
           borderBottom: '1px solid rgba(180,166,201,0.15)',
         }}
       >
+        <label style={{ display: 'inline-flex', alignItems: 'center', gap: 8, fontSize: 12 }}>
+          <input type="checkbox" checked={followMood} aria-label="Follow song mood"
+            title="Adapt upcoming strokes to the sound of the song"
+            onChange={event => setFollowMood(event.target.checked)} />
+          Follow mood
+        </label>
         <label style={{ display: 'inline-flex', alignItems: 'center', gap: 8, fontSize: 12 }}>
           Composition
           <select
@@ -403,7 +413,7 @@ export default function PaintingCanvas({
             : strokeCount ? 'Switch composition to compare styles or press Play to continue.'
             : 'Press Play and let the music paint.'}
         </span>
-        <span>{strokeCount} STROKES</span>
+        <span>{followMood && sourceFile ? moodLabel + ' · ' : ''}{strokeCount} STROKES</span>
       </div>
     </section>
   )
